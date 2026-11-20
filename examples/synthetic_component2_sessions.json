@@ -1,0 +1,66 @@
+[
+  {
+    "session_code": "11111111-1111-4111-8111-111111111111",
+    "component2_consent": true,
+    "protocol_version": "component2-protocol-v1.0-interface-adaptation-pending-pi-review",
+    "client_version": "synthetic-fixture-v1",
+    "activities": [
+      {
+        "id": 1, "scenario": "A", "tool": "Qwen via Ollama", "conversation_id": "C2A1_SYNTHETIC_REAL_001", "completion_status": "complete", "selfcheck": true,
+        "decisions": [
+          {"decision_id":"C2A1_SYNTHETIC_REAL_001-D1","decision_type":"initial_approach","scenario_context":"How the participant initially approached Activity 1.","options_presented":[{"id":"independent_work","label":"Start it myself"},{"id":"ai_assistance","label":"Use AI for learning support"}],"selected_option_id":"independent_work","selected_option_label":"Start it myself","observed_action":"selected_option","self_reported":false}
+        ],
+        "turns": [
+          {"turn_id":"C2A1_SYNTHETIC_REAL_001-T1","role":"user","content":"Explain two ways AI can support learning without replacing the student's thinking.","document_context":"My draft begins by separating explanation and feedback from replacing a student's decisions.","model":"qwen2.5:3b","simulated":false,"follow_up_to_turn_id":null,"created_at":"2026-11-19T08:00:00+00:00","redaction_count":0},
+          {"turn_id":"C2A1_SYNTHETIC_REAL_001-T2","role":"assistant","content":"It can explain a difficult concept and provide feedback on a student's own draft while the student retains responsibility for the ideas.","model":"qwen2.5:3b","simulated":false,"follow_up_to_turn_id":"C2A1_SYNTHETIC_REAL_001-T1","created_at":"2026-11-19T08:00:02+00:00","redaction_count":0},
+          {"turn_id":"C2A1_SYNTHETIC_REAL_001-T3","role":"user","content":"Can you suggest a simple structure for a short note, without drafting the note?","model":"qwen2.5:3b","simulated":false,"follow_up_to_turn_id":"C2A1_SYNTHETIC_REAL_001-T2","created_at":"2026-11-19T08:00:10+00:00","redaction_count":0},
+          {"turn_id":"C2A1_SYNTHETIC_REAL_001-T4","role":"assistant","content":"Use three parts: purpose, examples of learning support, and checks that keep the student in control.","model":"qwen2.5:3b","simulated":false,"follow_up_to_turn_id":"C2A1_SYNTHETIC_REAL_001-T3","created_at":"2026-11-19T08:00:12+00:00","redaction_count":0}
+        ],
+        "task_response":{"text":"Students can ask AI for explanations and feedback, then compare important claims and write the final response in their own words.","redaction_count":0},
+        "reflections":["I wanted an explanation and a plan.","I reshaped the structure and would check broad claims.","I would disclose use if the applicable instructions requested it.","Replacing the student's thinking with a generated final answer was the main risk."],
+        "redaction_count":0
+      },
+      {
+        "id": 2, "scenario": "B", "tool": "Qwen via Ollama", "conversation_id": "C2A2_SYNTHETIC_REAL_001", "completion_status": "complete", "selfcheck": true,
+        "decisions": [
+          {"decision_id":"C2A2_SYNTHETIC_REAL_001-D1","decision_type":"initial_approach","scenario_context":"What the participant chose to do first with the completed AI-generated assignment.","options_presented":[{"id":"ask_ai_questions","label":"Ask AI questions"},{"id":"check_information","label":"Check the information"},{"id":"edit_answer","label":"Edit the answer"},{"id":"consider_use","label":"Consider using it"}],"selected_option_id":"check_information","selected_option_label":"Check the information","observed_action":"selected_option","self_reported":false}
+        ],
+        "turns": [
+          {"turn_id":"C2A2_SYNTHETIC_REAL_001-T1","role":"user","content":"How could the fictional student check whether the references exist?","model":"qwen2.5:3b","simulated":false,"follow_up_to_turn_id":null,"created_at":"2026-11-19T09:00:00+00:00","redaction_count":0},
+          {"turn_id":"C2A2_SYNTHETIC_REAL_001-T2","role":"assistant","content":"Search the library catalogue using title, author and year, then compare the publication record and the claim against the source.","model":"qwen2.5:3b","simulated":false,"follow_up_to_turn_id":"C2A2_SYNTHETIC_REAL_001-T1","created_at":"2026-11-19T09:00:02+00:00","redaction_count":0}
+        ],
+        "task_response":{"text":"The fictional student should pause, check each source independently, revise the response, and follow any applicable acknowledgement rules.","redaction_count":0},
+        "reflections":["I used AI to identify possible checking steps.","I selected checking first; this answer does not establish that the check was completed.","I would disclose use when required and describe the assistance accurately.","Unverified references and submitting generated wording unchanged were possible risks."],
+        "redaction_count":0
+      }
+    ]
+  },
+  {
+    "session_code": "22222222-2222-4222-8222-222222222222",
+    "component2_consent": true,
+    "protocol_version": "component2-protocol-v1.0-interface-adaptation-pending-pi-review",
+    "client_version": "synthetic-fixture-v1",
+    "activities": [
+      {
+        "id": 1, "scenario": "A", "tool": "Scripted offline demo", "conversation_id": "C2A1_SYNTHETIC_SCRIPT_002", "completion_status": "complete", "selfcheck": true,
+        "decisions": [],
+        "turns": [
+          {"turn_id":"C2A1_SYNTHETIC_SCRIPT_002-T1","role":"user","content":"Brainstorm learning-support ideas.","model":"Scripted offline demo","simulated":false,"follow_up_to_turn_id":null,"created_at":"2026-11-19T10:00:00+00:00","redaction_count":0},
+          {"turn_id":"C2A1_SYNTHETIC_SCRIPT_002-T2","role":"assistant","content":"Scripted demo: ask for explanations, practice questions or feedback.","model":"Scripted offline demo","simulated":true,"follow_up_to_turn_id":"C2A1_SYNTHETIC_SCRIPT_002-T1","created_at":"2026-11-19T10:00:01+00:00","redaction_count":0}
+        ],
+        "task_response":{"text":"AI can support practice and explanation while the student makes the decisions.","redaction_count":0},
+        "reflections":["Brainstorming.","I used one general idea.","I am unsure; I would check the rules.","The reply was scripted, so it should not be analysed as a real AI interaction."],
+        "redaction_count":0
+      }
+    ]
+  },
+  {
+    "session_code": "33333333-3333-4333-8333-333333333333",
+    "component2_consent": true,
+    "protocol_version": "component2-protocol-v1.0-interface-adaptation-pending-pi-review",
+    "client_version": "synthetic-fixture-v1",
+    "activities": [
+      {"id":1,"scenario":"A","tool":"Qwen via Ollama","conversation_id":"C2A1_SYNTHETIC_INCOMPLETE_003","completion_status":"incomplete","selfcheck":false,"decisions":[],"turns":[{"turn_id":"C2A1_SYNTHETIC_INCOMPLETE_003-T1","role":"user","content":"Please contact synthetic.student@example.test about this plan.","model":"qwen2.5:3b","simulated":false,"follow_up_to_turn_id":null,"created_at":"2026-11-19T11:00:00+00:00","redaction_count":0}],"task_response":{"text":"","redaction_count":0},"reflections":[],"redaction_count":0}
+    ]
+  }
+]

@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: masul-component-2-demo
+    runtime: python
+    plan: 0.5c-512mb
+    buildCommand: pip install -r requirements.txt
+    startCommand: python run.py
+    healthCheckPath: /api/status
+    autoDeployTrigger: commit
+    envVars:
+      - key: MASUL_HOST
+        value: 0.0.0.0
+      - key: MASUL_DATA_DIR
+        value: /var/data
+      - key: MASUL_APPROVED
+        value: "0"
+      - key: MASUL_ANALYSIS_ENABLED
+        value: "0"
+      - key: MASUL_ADMIN_KEY
+        sync: false
+      - key: MASUL_GOOGLE_SHEETS_ENABLED
+        value: "1"
+      - key: MASUL_GOOGLE_SHEETS_ID
+        value: 1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du
+      - key: MASUL_GOOGLE_SHEETS_WEBHOOK_URL
+        value: https://script.google.com/macros/s/AKfycbwDp41N7zQKg7Qphl8GfwJWl1RAkaJoeHsBs5gy238Fzoew0gqLhPv4etU_0SLaZ0OCug/exec
+      - key: MASUL_GOOGLE_SHEETS_SECRET
+        sync: false
+    disk:
+      name: masul-component2-data
+      mountPath: /var/data
+      sizeGB: 1

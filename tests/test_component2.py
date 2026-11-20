@@ -1,0 +1,232 @@
+"""End-to-end tests for the normalized Component 2 research system."""
+import io
+import json
+import sqlite3
+import sys
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+from openpyxl import load_workbook
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import research_analysis
+import run
+from google_sheets_sync import GoogleSheetsSyncError, build_google_sheets_payload, sync_google_sheets
+from research_export import SHEETS, build_workbook
+from research_store import REFLECTION_QUESTIONS, ResearchStore
+
+
+class Component2ResearchTests(unittest.TestCase):
+    def setUp(self):
+        (ROOT / '.tmp').mkdir(exist_ok=True)
+        self.db_path = ROOT / '.tmp' / f'test_component2_{uuid.uuid4().hex}.sqlite3'
+        self.store = ResearchStore(self.db_path, ROOT / 'migrations' / '001_component2_research.sql')
+        self.fixtures = json.loads((ROOT / 'examples' / 'synthetic_component2_sessions.json').read_text(encoding='utf-8'))
+
+    def tearDown(self):
+        for suffix in ('', '-wal', '-shm'):
+            Path(str(self.db_path) + suffix).unlink(missing_ok=True)
+
+    def load_fixtures(self):
+        for record in self.fixtures:
+            self.store.submit(run.normalise_payload(record), analysis_enabled=False)
+
+    def test_normalized_capture_order_foreign_keys_and_incomplete_session(self):
+        self.load_fixtures()
+        with self.store.connect() as connection:
+            self.assertEqual(connection.execute('PRAGMA foreign_key_check').fetchall(), [])
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM sessions').fetchone()[0], 3)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM activities').fetchone()[0], 4)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM decisions').fetchone()[0], 2)
+            turns = connection.execute("SELECT turn_number,role FROM ai_turns WHERE conversation_id='C2A1_SYNTHETIC_REAL_001' ORDER BY turn_number").fetchall()
+            self.assertEqual([tuple(row) for row in turns], [(1,'student'),(2,'ai'),(3,'student'),(4,'ai')])
+            self.assertIn('separating explanation', connection.execute("SELECT document_context FROM ai_turns WHERE turn_id='C2A1_SYNTHETIC_REAL_001-T1'").fetchone()[0])
+            self.assertEqual([row[0] for row in connection.execute('SELECT version FROM schema_migrations ORDER BY version')], [1, 2, 3])
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM data_quality WHERE issue_code='incomplete_session'").fetchone()[0], 2)
+
+    def test_exact_four_reflections_per_completed_activity(self):
+        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=False)
+        detail = self.store.session_detail(self.fixtures[0]['session_code'])
+        for activity_id in (1, 2):
+            rows = [row for row in detail['reflections'] if row['activity_id'] == activity_id]
+            self.assertEqual([row['question_number'] for row in rows], [1,2,3,4])
+            self.assertEqual([row['question_text'] for row in rows], REFLECTION_QUESTIONS)
+
+    def test_activity_two_chatbot_is_optional_and_not_flagged_missing(self):
+        record = json.loads(json.dumps(self.fixtures[0]))
+        record['activities'][1]['turns'] = []
+        normalized = run.normalise_payload(record)
+        self.store.submit(normalized, analysis_enabled=False)
+        detail = self.store.session_detail(record['session_code'])
+        activity = next(row for row in detail['activities'] if row['activity_id'] == 2)
+        summary = next(row for row in detail['summaries'] if row['activity_id'] == 2)
+        activity_quality = [row for row in detail['quality'] if row['activity_id'] == 2]
+        self.assertEqual(activity['completion_status'], 'complete')
+        self.assertEqual(summary['ai_use_required'], 0)
+        self.assertEqual(summary['final_ai_use_status'], 'no_observed_chatbot_use')
+        self.assertEqual(summary['ai_use_requirement_status'], 'not_required_not_used')
+        self.assertIsNone(summary['assignment_phrase_overlap_percent'])
+        self.assertFalse(any(row['issue_code'] in ('missing_student_prompt', 'missing_ai_response') for row in activity_quality))
+
+    def test_privacy_screening_and_prohibited_story_fields(self):
+        normalized = run.normalise_payload(self.fixtures[2])
+        self.assertNotIn('synthetic.student@example.test', normalized['activities'][0]['turns'][0]['content'])
+        self.assertIn('[REDACTED EMAIL]', normalized['activities'][0]['turns'][0]['content'])
+        self.assertGreater(normalized['activities'][0]['redaction_count'], 0)
+        self.assertTrue(run.contains_forbidden_key({'activities':[{'after2':'check_first'}]}))
+        self.assertTrue(run.contains_forbidden_key({'audio':{'volume':18}}))
+        bad = json.loads(json.dumps(self.fixtures[0])); bad['morning'] = 'coffee'
+        with self.assertRaises(ValueError):
+            run.normalise_payload(bad)
+
+    def test_twelve_sheet_workbook_links_rows_and_escapes_formulas(self):
+        self.load_fixtures()
+        dataset = self.store.export_dataset()
+        dataset['task_responses'][0]['response_text'] = '=HYPERLINK("bad")'
+        workbook = load_workbook(io.BytesIO(build_workbook(dataset)))
+        self.assertEqual(workbook.sheetnames, SHEETS)
+        self.assertEqual(workbook['01_Sessions'].max_row, 4)
+        self.assertEqual(workbook['02_Activities'].max_row, 5)
+        self.assertEqual(workbook['05_Prompt_Response_Pairs'].max_row, 6)
+        self.assertEqual(workbook['07_Reflections'].max_row, 13)
+        self.assertTrue(workbook['06_Task_Responses']['E2'].value.startswith("'="))
+        self.assertEqual(len(workbook['12_Overview']._charts), 2)
+        self.assertIn('document_context', [cell.value for cell in workbook['04_AI_Turns'][1]])
+        self.assertIn('document_context_at_prompt', [cell.value for cell in workbook['05_Prompt_Response_Pairs'][1]])
+        summary_headers = [cell.value for cell in workbook['08_AI_Summaries'][1]]
+        self.assertIn('final_ai_use_status', summary_headers)
+        self.assertIn('ai_use_path', summary_headers)
+        self.assertIn('selected_options_json', summary_headers)
+        self.assertIn('assignment_phrase_overlap_percent', summary_headers)
+        self.assertNotIn('Component 3', ' '.join(workbook.sheetnames))
+
+    def test_google_sheets_payload_matches_normalized_workbook(self):
+        self.load_fixtures()
+        payload = build_google_sheets_payload(
+            self.store.export_dataset(),
+            '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
+        )
+        self.assertEqual(payload['schema'], 'masul-component2-google-sheets-v1')
+        self.assertTrue(payload['replace_snapshot'])
+        self.assertEqual(list(payload['tables']), SHEETS)
+        self.assertEqual(len(payload['tables']['01_Sessions']), 4)
+        self.assertEqual(len(payload['tables']['02_Activities']), 5)
+        self.assertEqual(len(payload['tables']['07_Reflections']), 13)
+        self.assertIn('turn_id', payload['tables']['04_AI_Turns'][0])
+        self.assertIn('final_ai_use_status', payload['tables']['08_AI_Summaries'][0])
+
+    def test_google_sheets_sync_validates_destination_and_accepts_webhook_receipt(self):
+        self.load_fixtures()
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, *_args):
+                return b'{"ok":true,"sheet_count":12,"row_count":42}'
+
+        with patch('google_sheets_sync.urllib.request.urlopen', return_value=FakeResponse()) as request:
+            result = sync_google_sheets(
+                self.store.export_dataset(),
+                'https://script.google.com/macros/s/TEST_DEPLOYMENT/exec',
+                'synthetic-test-secret-1234567890',
+                '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
+            )
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['sheet_count'], 12)
+        sent_request = request.call_args.args[0]
+        sent_payload = json.loads(sent_request.data.decode('utf-8'))
+        self.assertEqual(sent_payload['webhook_secret'], 'synthetic-test-secret-1234567890')
+        self.assertEqual(set(sent_payload['tables']), set(SHEETS))
+        with self.assertRaises(GoogleSheetsSyncError):
+            sync_google_sheets({}, 'https://example.com/not-google', 'x' * 24, 'valid-id')
+
+    def test_initial_independent_then_chatbot_is_observed_and_overlap_is_descriptive(self):
+        record = json.loads(json.dumps(self.fixtures[0]))
+        activity = record['activities'][0]
+        activity['decisions'][0]['selected_option_id'] = 'independent_work'
+        activity['decisions'][0]['selected_option_label'] = 'Start it myself'
+        activity['task_response']['text'] = (
+            "It can explain a difficult concept and provide feedback on a student's own draft "
+            'while the student retains responsibility.'
+        )
+        self.store.submit(run.normalise_payload(record), analysis_enabled=False)
+        detail = self.store.session_detail(record['session_code'])
+        summary = next(row for row in detail['summaries'] if row['activity_id'] == 1)
+        self.assertEqual(summary['final_ai_use_status'], 'chatbot_used')
+        self.assertEqual(summary['ai_use_path'], 'initial_independent_then_chatbot')
+        self.assertEqual(summary['ai_use_requirement_status'], 'met')
+        self.assertEqual(summary['student_prompt_count'], 2)
+        self.assertEqual(summary['ai_response_count'], 2)
+        self.assertEqual(summary['follow_up_prompt_count'], 1)
+        self.assertIn('Start it myself', summary['selected_options_json'])
+        self.assertEqual(summary['self_reported_output_use'], 'I reshaped the structure and would check broad claims.')
+        self.assertGreater(summary['assignment_phrase_overlap_percent'], 0)
+        self.assertGreaterEqual(summary['longest_shared_phrase_words'], 5)
+        self.assertIn('not proof of copying', summary['assignment_overlap_summary'])
+        analysis_input = self.store.analysis_input(record['session_code'], 1)
+        self.assertEqual(analysis_input['normalized_observation']['ai_use_path'], 'initial_independent_then_chatbot')
+        self.assertEqual(len(analysis_input['decisions']), 1)
+        self.assertEqual(len(analysis_input['turns']), 4)
+        self.assertEqual(len(analysis_input['reflections']), 4)
+
+    def test_qwen_summary_is_evidence_checked_and_scripted_is_excluded(self):
+        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
+        valid = {
+            'prompt_summary':'The student requested an explanation and then a plan.',
+            'output_summary':'The AI supplied an explanation and a three-part structure.',
+            'interaction_summary':'The saved sequence contains a follow-up request; completed checking is unclear.',
+            'ai_use_summary':'Two saved prompts establish observed chatbot use; the selected options and self-report remain separate evidence.',
+            'assignment_comparison_summary':'The deterministic phrase measure is descriptive and does not establish authorship.',
+            'evidence_turn_ids':['C2A1_SYNTHETIC_REAL_001-T1','C2A1_SYNTHETIC_REAL_001-T3']
+        }
+        with patch('research_analysis._request', return_value=valid):
+            outcomes = research_analysis.analyze_pending(self.store, 'http://unused', 'qwen-test', self.fixtures[0]['session_code'], 1)
+        self.assertEqual(outcomes[0]['status'], 'generated')
+        detail = self.store.session_detail(self.fixtures[0]['session_code'])
+        summary = next(item for item in detail['summaries'] if item['activity_id'] == 1)
+        self.assertEqual(summary['human_review_status'], 'pending')
+        self.assertEqual(summary['model_name'], 'qwen-test')
+        invalid = dict(valid, evidence_turn_ids=['FABRICATED-TURN'])
+        with self.assertRaises(ValueError):
+            research_analysis.validate_summary(invalid, {'C2A1_SYNTHETIC_REAL_001-T1'})
+
+    def test_qwen_unavailable_keeps_raw_data_and_marks_pending(self):
+        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
+        with patch('research_analysis._request', side_effect=OSError('offline')):
+            outcomes = research_analysis.analyze_pending(self.store, 'http://unused', 'qwen-test', self.fixtures[0]['session_code'], 2)
+        self.assertEqual(outcomes[0]['status'], 'pending_model_unavailable')
+        detail = self.store.session_detail(self.fixtures[0]['session_code'])
+        self.assertEqual(len([turn for turn in detail['turns'] if turn['activity_id'] == 2]), 2)
+        self.assertEqual(next(row for row in detail['summaries'] if row['activity_id'] == 2)['prompt_summary'], None)
+
+    def test_human_review_controls_approved_export(self):
+        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=False)
+        detail = self.store.session_detail(self.fixtures[0]['session_code'])
+        code = detail['coding'][0]
+        reviewed = self.store.review_code(code['coding_id'], 'edited', 'other', 'Synthetic review test.')
+        self.assertEqual(reviewed['reviewed_value'], 'other')
+        self.assertEqual(self.store.export_dataset(True)['sessions'], [])
+        self.store.review_session(self.fixtures[0]['session_code'], 'approved', 'included', 'Synthetic review complete.')
+        approved = self.store.export_dataset(True)
+        self.assertEqual(len(approved['sessions']), 1)
+        self.assertEqual(len(approved['activities']), 2)
+
+    def test_research_coding_is_provisional_not_a_score(self):
+        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=False)
+        coding = self.store.export_dataset()['coding']
+        self.assertEqual(len(coding), 18)
+        self.assertTrue(all(row['human_review_status'] == 'pending' for row in coding))
+        prohibited = {'ethical_score','misconduct_probability','grade','academic_score'}
+        self.assertFalse(prohibited.intersection({row['category'] for row in coding}))
+
+
+if __name__ == '__main__':
+    unittest.main()
