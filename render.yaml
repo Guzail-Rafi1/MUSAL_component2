@@ -2,6 +2,7 @@ services:
   - type: web
     name: masul-component-2-demo
     runtime: python
+    region: frankfurt
     plan: 0.5c-512mb
     buildCommand: pip install -r requirements.txt
     startCommand: python run.py

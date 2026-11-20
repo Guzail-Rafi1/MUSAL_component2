@@ -23,7 +23,7 @@ Never commit either value to GitHub.
 2. Select **New > Blueprint**.
 3. Choose the `MUSAL_component2` repository. Render detects `render.yaml`.
 4. During the initial Blueprint form, enter the two secret values requested for `MASUL_ADMIN_KEY` and `MASUL_GOOGLE_SHEETS_SECRET`.
-5. Confirm the service uses the paid `0.5c-512mb` compute plan and the 1 GB persistent disk mounted at `/var/data`. A free service cannot attach the disk and is not safe for this SQLite snapshot workflow.
+5. Confirm the service uses the **Frankfurt** region, paid `0.5c-512mb` compute plan and the 1 GB persistent disk mounted at `/var/data`. A free service cannot attach the disk and is not safe for this SQLite snapshot workflow. Frankfurt is selected only for the nearby synthetic demo; the university must approve the region before any live research collection.
 6. Apply the Blueprint and wait for the health check at `/api/status` to pass.
 7. Open the generated `https://...onrender.com` URL and complete one synthetic session.
 8. Confirm the Google workbook contains the normalized `01_Sessions` through `12_Overview` tabs.
