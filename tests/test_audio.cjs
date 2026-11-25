@@ -8,35 +8,129 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const audioSource = fs.readFileSync(path.join(root, 'static', 'audio.js'), 'utf8');
+const scoreSource = fs.readFileSync(path.join(root, 'static', 'score.js'), 'utf8');
 const appSource = fs.readFileSync(path.join(root, 'static', 'app.js'), 'utf8');
 const htmlSource = fs.readFileSync(path.join(root, 'static', 'index.html'), 'utf8');
 const researcherSource = fs.readFileSync(path.join(root, 'static', 'researcher.js'), 'utf8');
 
-function loadAudioDirector() {
+function loadAudioDirector({calm = false} = {}) {
   const document = {
     body: {}, visibilityState: 'visible',
-    addEventListener() {}, getElementById() { return null; }, querySelectorAll() { return []; }
+    addEventListener() {}, getElementById() { return null; }
   };
-  const window = {addEventListener() {}, setInterval() { return 1; }, matchMedia() { return {matches: false}; }};
-  class MutationObserver { observe() {} }
-  const sandbox = {window, document, MutationObserver, console, performance};
+  const timers = new Map();
+  let nextTimer = 1;
+  const played = [];
+  class Param {
+    constructor() { this.value = 0; this.ramps = []; }
+    cancelAndHoldAtTime() {}
+    setValueAtTime() {}
+    linearRampToValueAtTime(value, end) { this.ramps.push({value, end}); }
+    exponentialRampToValueAtTime() {}
+  }
+  const node = () => ({
+    gain: new Param(), frequency: new Param(), Q: new Param(),
+    connect(destination) { return destination; }, disconnect() {}
+  });
+  const context = {
+    state: 'suspended', currentTime: 0, destination: {}, gains: [],
+    async resume() { this.state = 'running'; },
+    createGain() { const result = node(); this.gains.push(result.gain); return result; },
+    createBiquadFilter: node,
+    createBufferSource: () => ({...node(), start() {}}),
+    createBuffer(_channels, size, rate) {
+      const data = new Float32Array(size);
+      return {getChannelData: () => data, duration: size / rate};
+    },
+    createPeriodicWave(_real, imaginary) { return imaginary.length; },
+    createOscillator() {
+      return {...node(),
+        setPeriodicWave(wave) { this.wave = wave; },
+        start(at) { played.push({at, pitch: this.frequency.value, wave: this.wave}); },
+        stop() {}
+      };
+    }
+  };
+  const window = {
+    AudioContext: function () { return context; },
+    setInterval(callback) { const timer = nextTimer++; timers.set(timer, callback); return timer; },
+    clearInterval(timer) { timers.delete(timer); },
+    matchMedia() { return {matches: calm}; }
+  };
+  const sandbox = {window, document, console, performance};
   vm.createContext(sandbox);
+  vm.runInContext(scoreSource, sandbox, {filename: 'score.js'});
   vm.runInContext(audioSource, sandbox, {filename: 'audio.js'});
-  return window.MASULAudio;
+  function advance(seconds) {
+    context.currentTime += seconds;
+    for (const callback of timers.values()) callback();
+  }
+  return {audio: window.MASULAudio, context, played, advance, timers};
 }
 
-test('the complete screenplay maps to five adaptive soundscapes', () => {
-  const audio = loadAudioDirector();
+test('the complete screenplay maps to expressive cues and choice-neutral soundscapes', () => {
+  const {audio} = loadAudioDirector();
   const scenes = {
-    morning: ['P00', 'P01', 'M00', 'M01', 'M02', 'M03'],
-    campus: ['T00', 'T01', 'T02', 'C00'],
-    library: ['C01', 'C02', 'C03', 'C10', 'A1_INTRO'],
-    assignment: ['A1_WORK', 'A1_REFLECTION', 'A2_WORK', 'A2_REFLECTION'],
-    night: ['BRIDGE', 'A2_INTRO', 'END_CARD']
+    morning: ['P00', 'P01', 'M00', 'M02', 'M03'],
+    cafe: ['M01'],
+    campus: ['T00', 'T01', 'T02'],
+    deadline: ['C00'],
+    library: ['C10'],
+    assignment: ['C01', 'C02', 'C03', 'A1_INTRO', 'A1_WORK', 'A1_REFLECTION', 'A2_INTRO', 'A2_WORK', 'A2_REFLECTION', 'END_CARD'],
+    night: ['BRIDGE'],
+    closing: ['COMPLETE'],
+    silent: ['LEFT']
   };
   for (const [expected, ids] of Object.entries(scenes)) {
     for (const id of ids) assert.equal(audio.profileForScene({id}), expected, id);
   }
+});
+
+test('the score starts on interaction, crossfades, and leaves the research decisions unscored', async () => {
+  const {audio, context, played, advance, timers} = loadAudioDirector();
+  audio.enterScene({id: 'P00'});
+  assert.equal(context.gains.length, 0);
+  assert.equal(audio.getSnapshot().started, false);
+  audio.enterScene({id: 'P01', notify: true});
+  await audio.start();
+  assert.ok(new Set(played.filter((note) => note.wave).map((note) => note.pitch)).size >= 4, 'dawn has a chord and piano motif');
+  assert.equal(context.gains[0].ramps.at(-1).value, 0.18);
+
+  advance(2);
+  audio.enterScene({id: 'C00'});
+  assert.ok(context.gains.some((gain) => gain.ramps.at(-1)?.end === 3.5 && gain.ramps.at(-1).value === 1), 'deadline cue fades in over 1.5 seconds');
+  assert.ok(played.some((note) => note.wave === 3), 'deadline uses a bass pulse');
+  const startOfStudy = played.length;
+  audio.enterScene({id: 'C10'});
+  audio.enterScene({id: 'C01'});
+  audio.enterScene({id: 'A1_WORK'});
+  assert.equal(context.gains[1].ramps.at(-1).value, 0.30);
+  audio.setConversationActive(true);
+  assert.equal(context.gains[1].ramps.at(-1).value, 0.09);
+  audio.setConversationActive(false);
+  assert.equal(context.gains[1].ramps.at(-1).value, 0.30);
+  advance(15);
+  assert.equal(played.length, startOfStudy, 'the academic workspace schedules no melodic or rhythmic cues');
+  assert.equal(timers.size, 1, 'only the bird timer remains');
+
+  audio.enterScene({id: 'BRIDGE'});
+  assert.ok(played.length > startOfStudy, 'the dusk cue restores the score');
+  audio.toggle();
+  const whenMuted = played.length;
+  advance(10);
+  assert.equal(context.gains[0].ramps.at(-1).value, 0);
+  assert.equal(played.length, whenMuted);
+});
+
+test('reduced-motion users get quiet sustained harmony without pulses or scene effects', async () => {
+  const {audio, context, played} = loadAudioDirector({calm: true});
+  audio.enterScene({id: 'P01', notify: true});
+  await audio.start();
+  assert.equal(played.length, 4);
+  audio.enterScene({id: 'C00'});
+  assert.equal(played.length, 8);
+  assert.ok(played.every((note) => note.wave === 5));
+  assert.equal(context.gains[1].ramps.at(-1).value, 0.72);
 });
 
 test('all research-relevant choice destinations are registered separately', () => {
@@ -59,6 +153,7 @@ test('audio controls are accessible, quiet by default, and capped', () => {
 test('audio and story flags cannot enter the research payload', () => {
   for (const forbidden of ['fetch(', 'localStorage', 'sessionStorage', 'getUserMedia', 'MediaRecorder']) {
     assert.equal(audioSource.includes(forbidden), false, forbidden);
+    assert.equal(scoreSource.includes(forbidden), false, forbidden);
   }
   assert.match(appSource, /function approvedResearchPayload\(\)/);
   const payloadFunction = appSource.slice(appSource.indexOf('function approvedResearchPayload'), appSource.indexOf('async function submitRecord'));

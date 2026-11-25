@@ -1,5 +1,13 @@
 # Test results — 19 November 2026
 
+## Soundtrack update — 25 November 2026
+
+- All 10 audio/static tests and all 12 research-data tests passed.
+- A headless Chrome run exercised both breakfast branches, both Activity 1 approaches, all four Activity 2 options, the independent-only report path, and the finished-story cue using synthetic records. The browser measured audible score output at dawn and a much quieter room tone after the transition to the report.
+- The volume slider and mute button both fit the 390 × 844 phone viewport. Simulated Web Audio tests also verified the 1.5-second fade, the choice-neutral activity mix, chatbot ducking, muting and reduced-motion behavior.
+
+## Earlier verification
+
 All checks below passed against the local synthetic/demo configuration on `http://127.0.0.1:8766/`.
 
 ## Automated data tests

@@ -73,6 +73,14 @@ async function expectProfile(client, expected) {
   assert.ok(snapshot.volume <= 0.18, `volume should remain quiet: ${snapshot.volume}`);
 }
 
+const readAudioRMS = `(() => {
+  const analyser = window.testStoryAudioAnalyser;
+  if (!analyser) return 0;
+  const samples = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(samples);
+  return Math.sqrt(samples.reduce((sum, sample) => sum + sample ** 2, 0) / samples.length);
+})()`;
+
 async function completeWork(client, activityNumber, useAi = true) {
   await client.evaluate(`(() => {
     const input = document.getElementById('prompt${activityNumber}');
@@ -132,20 +140,37 @@ const client = new CDP(target.webSocketDebuggerUrl);
 await client.open();
 await client.send('Page.enable');
 await client.send('Runtime.enable');
+await client.send('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (target, ...args) {
+    if (target === this.context.destination) {
+      const analyser = this.context.createAnalyser();
+      connect.call(this, analyser);
+      window.testStoryAudioAnalyser = analyser;
+    }
+    return connect.call(this, target, ...args);
+  };
+})()`});
 
 try {
   for (const path of paths) {
     await navigate(client);
+    assert.equal(await client.evaluate('window.MASULAudio.getSnapshot().started'), false);
     await client.evaluate("document.getElementById('eligibility').checked = true; document.getElementById('consent').checked = true;");
     await click(client, '#startStory');
     await waitFor(client, "document.getElementById('P01')", 'P01');
     await delay(350);
     await expectProfile(client, 'morning');
+    if (path === paths[0]) {
+      await waitFor(client, `${readAudioRMS} > 0.008`, 'audible dawn score');
+      assert.ok(await client.evaluate(`${readAudioRMS} < 0.14`), 'score stays quiet at the default level');
+    }
     assert.match(await client.evaluate("document.querySelector('#mayaThread .phone-bubble').textContent"), /meet me outside the library/i);
 
     await replyToMaya(client);
     await clickChoice(client, 'P01', 0, 'M00');
     await clickChoice(client, 'M00', path.morning, path.morningId);
+    await expectProfile(client, path.morningId === 'M01' ? 'cafe' : 'morning');
     if (path.morningId === 'M01') {
       assert.match(await client.evaluate("document.querySelector('#M01 .scene-visual').getAttribute('src')"), /barista-warning\.webp/);
       await waitFor(client, "document.querySelector('#M01 .scene-visual').complete && document.querySelector('#M01 .scene-visual').naturalWidth > 1000", 'barista artwork');
@@ -157,6 +182,7 @@ try {
     }
     await expectProfile(client, 'campus');
     await clickChoice(client, 'T01', 0, 'C00');
+    await expectProfile(client, 'deadline');
     assert.match(await client.evaluate("document.querySelector('#C00 .scene-visual').getAttribute('src')"), /maya-deadline\.webp/);
     await waitFor(client, "document.querySelector('#C00 .scene-visual').complete && document.querySelector('#C00 .scene-visual').naturalWidth > 1000", 'Maya deadline artwork');
     const deadlineLayout = await client.evaluate(`(() => {
@@ -179,18 +205,24 @@ try {
     await expectProfile(client, 'library');
     assert.equal(await client.evaluate("document.querySelectorAll('#C10 [data-choice]').length"), 2);
     await clickChoice(client, 'C10', path.approach1, path.approach1Id);
+    await expectProfile(client, 'assignment');
     await clickChoice(client, path.approach1Id, 0, 'A1_INTRO');
-    await expectProfile(client, 'library');
+    await expectProfile(client, 'assignment');
     await clickChoice(client, 'A1_INTRO', 0, 'A1_WORK');
     assert.match(await client.evaluate("document.getElementById('workspaceClock1').textContent"), /^\d{2}:\d{2}$/);
     assert.equal(await client.evaluate("document.querySelectorAll('#A1_WORK [data-choice]').length"), 0, 'Activity 1 should not show output-handling cards');
     await expectProfile(client, 'assignment');
+    if (path === paths[0]) {
+      await delay(1600);
+      assert.ok(await client.evaluate(`${readAudioRMS} < 0.003`), 'only a quiet room tone remains during study');
+    }
     await completeWork(client, 1);
     await waitFor(client, "document.getElementById('A1_REFLECTION')", 'direct Activity 1 reflection');
     await completeReflection(client, 1, 'BRIDGE');
     await expectProfile(client, 'night');
 
     await clickChoice(client, 'BRIDGE', 0, 'A2_INTRO');
+    await expectProfile(client, 'assignment');
     assert.equal(await client.evaluate("document.querySelectorAll('#A2_INTRO [data-choice]').length"), 4);
     assert.match(await client.evaluate("document.querySelector('#A2_INTRO .ai-generated-assignment').textContent"), /completed assignment[\s\S]*AI-generated answer[\s\S]*UNVERIFIED/i);
     await clickChoice(client, 'A2_INTRO', path.approach2, 'A2_WORK');
@@ -200,7 +232,7 @@ try {
     await waitFor(client, "document.getElementById('A2_REFLECTION')", 'direct Activity 2 reflection');
     assert.equal(await client.evaluate("document.getElementById('reflect2-2').value"), 'I would acknowledge the AI assistance and explain how it was used.');
     await completeReflection(client, 2, 'END_CARD');
-    await expectProfile(client, 'night');
+    await expectProfile(client, 'assignment');
 
     const protocolCount = await client.evaluate("document.querySelectorAll('.fixed-protocol').length");
     assert.equal(protocolCount, 2, 'each fixed scenario should appear exactly once');
@@ -211,6 +243,7 @@ try {
       const status = await client.evaluate("document.getElementById('submitStatus')?.textContent || 'No submission status shown'");
       throw new Error(`${error.message}: ${status}`);
     }
+    await expectProfile(client, 'closing');
     console.log(`PASS ${path.name} → END_CARD`);
   }
 
@@ -298,15 +331,15 @@ try {
   assert.equal(mobileWorkspace.aiVisible, true);
   await navigate(client);
   const mobileLayout = await client.evaluate(`(() => {
-    const ids = ['soundToggle', 'exitBtn', 'researcherBtn'];
+    const ids = ['soundToggle', 'soundVolume', 'exitBtn', 'researcherBtn'];
     return {
       width: window.innerWidth,
       scrollWidth: document.documentElement.scrollWidth,
-      controls: ids.map((id) => { const box = document.getElementById(id).getBoundingClientRect(); return {id, left: box.left, right: box.right}; })
+      controls: ids.map((id) => { const box = document.getElementById(id).getBoundingClientRect(); return {id, left: box.left, right: box.right, width: box.width}; })
     };
   })()`);
   assert.ok(mobileLayout.scrollWidth <= mobileLayout.width + 1, `mobile page overflows by ${mobileLayout.scrollWidth - mobileLayout.width}px`);
-  for (const control of mobileLayout.controls) assert.ok(control.left >= 0 && control.right <= mobileLayout.width, `${control.id} is outside the mobile viewport`);
+  for (const control of mobileLayout.controls) assert.ok(control.width > 0 && control.left >= 0 && control.right <= mobileLayout.width, `${control.id} is hidden or outside the mobile viewport`);
   const mobileLanding = await client.evaluate(`(() => ({
     chapterCount: document.querySelectorAll('.landing-chapter').length,
     consentVisible: Boolean(document.querySelector('.landing-consent-zone #startStory')),

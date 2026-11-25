@@ -10,55 +10,66 @@
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const CROSSFADE_SECONDS = 1.5;
   const MAX_VOLUME = 0.25;
-  const PROFILE_NAMES = ['morning', 'campus', 'library', 'assignment', 'night'];
+  const PROFILES = {
+    morning: {ambience: 'dawn', cue: 'morning', mix: 1},
+    cafe: {ambience: 'cafe', cue: 'cafe', mix: 0.93},
+    campus: {ambience: 'campus', cue: 'campus', mix: 1},
+    deadline: {ambience: 'campus', cue: 'deadline', mix: 1},
+    library: {ambience: 'library', mix: 0.48},
+    assignment: {ambience: 'library', mix: 0.30},
+    night: {ambience: 'rain', cue: 'night', mix: 0.87},
+    closing: {ambience: 'rain', cue: 'closing', mix: 0.77},
+    silent: {mix: 0}
+  };
 
   let context = null;
   let masterGain = null;
   let focusGain = null;
   let effectsGain = null;
+  let score = null;
   let currentProfile = 'morning';
   let pendingScene = null;
   let enabled = true;
   let started = false;
-  let sceneFocus = 1;
   let conversationActive = false;
+  let dashboardOpen = false;
   let volume = 0.18;
   let lastTypingAt = 0;
   let birdTimer = null;
-  const profileBuses = new Map();
+  const ambienceBuses = new Map();
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
   function profileForScene(scene) {
     const id = String(scene?.id || '');
-    if (/^(P00|P01|M0[0-3])$/.test(id)) return 'morning';
-    if (/^(T0[0-2]|C00)$/.test(id)) return 'campus';
-    if (/^(C0[1-3]|C10|A1_INTRO)$/.test(id)) return 'library';
-    if (/^(A1_WORK|A1_REFLECTION|A2_WORK|A2_REFLECTION)$/.test(id)) return 'assignment';
-    if (/^(BRIDGE|A2_INTRO|END_CARD|COMPLETE|LEFT)$/.test(id)) return 'night';
-    return 'morning';
-  }
-
-  function focusForScene(scene) {
-    const id = String(scene?.id || '');
-    if (/^(A1_WORK|A2_WORK)$/.test(id)) return 0.48;
-    if (/^(A1_REFLECTION|A2_REFLECTION)$/.test(id)) return 0.52;
-    if (/^(C03|A1_INTRO|A2_INTRO)$/.test(id)) return 0.62;
-    if (/^(C01|C02)$/.test(id)) return 0.72;
-    return 1;
+    if (/^(P00|P01|M00|M02|M03)$/.test(id)) return 'morning';
+    if (id === 'M01') return 'cafe';
+    if (/^T0[0-2]$/.test(id)) return 'campus';
+    if (id === 'C00') return 'deadline';
+    if (id === 'C10') return 'library';
+    if (/^(C0[1-3]|A[12]_(INTRO|WORK|REFLECTION)|END_CARD)$/.test(id)) return 'assignment';
+    if (id === 'BRIDGE') return 'night';
+    if (id === 'COMPLETE') return 'closing';
+    return 'silent';
   }
 
   function setParam(param, value, seconds) {
     if (!context || !param) return;
     const now = context.currentTime;
-    param.cancelScheduledValues(now);
-    param.setValueAtTime(param.value, now);
+    if (param.cancelAndHoldAtTime) {
+      param.cancelAndHoldAtTime(now);
+    } else {
+      const current = param.value;
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(current, now);
+    }
     param.linearRampToValueAtTime(value, now + Math.max(0.01, seconds));
   }
 
   function createNoiseBuffer(kind, seconds, seed) {
-    const length = Math.floor(context.sampleRate * seconds);
-    const buffer = context.createBuffer(1, length, context.sampleRate);
+    const sampleRate = 22050;
+    const length = Math.floor(sampleRate * seconds);
+    const buffer = context.createBuffer(1, length, sampleRate);
     const samples = buffer.getChannelData(0);
     let randomState = seed >>> 0;
     let brown = 0;
@@ -78,65 +89,47 @@
         samples[i] = white;
       }
     }
-    // Match the beginning and end over a short window for an inaudible loop join.
+    // Blend into the start, then wrap to the sample just after the overlap.
     const seam = Math.min(2048, Math.floor(length / 12));
     for (let i = 0; i < seam; i += 1) {
       const mix = i / Math.max(1, seam - 1);
-      const blended = samples[i] * (1 - mix) + samples[length - seam + i] * mix;
-      samples[i] = blended;
-      samples[length - seam + i] = blended;
+      const tail = length - seam + i;
+      samples[tail] = samples[tail] * (1 - mix) + samples[i] * mix;
     }
-    return buffer;
+    return {buffer, loopStart: seam / sampleRate};
   }
 
   function addNoise(bus, options) {
     const source = context.createBufferSource();
     const filter = context.createBiquadFilter();
     const gain = context.createGain();
-    source.buffer = createNoiseBuffer(options.kind, 7, options.seed);
+    const {buffer, loopStart} = createNoiseBuffer(options.kind, 5, options.seed);
+    source.buffer = buffer;
+    source.loopStart = loopStart;
+    source.loopEnd = buffer.duration;
     source.loop = true;
     filter.type = options.filterType;
     filter.frequency.value = options.frequency;
     filter.Q.value = options.q || 0.4;
     gain.gain.value = options.gain;
     source.connect(filter).connect(gain).connect(bus);
-    source.start();
+    source.start(0, loopStart);
   }
 
-  function addTone(bus, frequency, level) {
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = 'sine';
-    oscillator.frequency.value = frequency;
-    gain.gain.value = level;
-    oscillator.connect(gain).connect(bus);
-    oscillator.start();
-  }
-
-  function createProfiles() {
-    PROFILE_NAMES.forEach((name) => {
+  function createAmbience() {
+    for (const name of ['dawn', 'cafe', 'campus', 'library', 'rain']) {
       const bus = context.createGain();
-      bus.gain.value = 0;
+      bus.gain.value = PROFILES[currentProfile].ambience === name ? 1 : 0;
       bus.connect(focusGain);
-      profileBuses.set(name, bus);
-    });
-
-    addNoise(profileBuses.get('morning'), {kind: 'pink', seed: 101, filterType: 'bandpass', frequency: 1050, q: 0.28, gain: 0.038});
-    addTone(profileBuses.get('morning'), 82, 0.006);
-
-    addNoise(profileBuses.get('campus'), {kind: 'pink', seed: 202, filterType: 'bandpass', frequency: 720, q: 0.2, gain: 0.048});
-    addNoise(profileBuses.get('campus'), {kind: 'brown', seed: 203, filterType: 'lowpass', frequency: 260, gain: 0.018});
-
-    addNoise(profileBuses.get('library'), {kind: 'brown', seed: 303, filterType: 'lowpass', frequency: 560, gain: 0.025});
-    addTone(profileBuses.get('library'), 58, 0.008);
-
-    addNoise(profileBuses.get('assignment'), {kind: 'pink', seed: 404, filterType: 'lowpass', frequency: 1450, gain: 0.026});
-    addTone(profileBuses.get('assignment'), 64, 0.004);
-
-    // Filtered original noise creates gentle rain without a recorded sample.
-    addNoise(profileBuses.get('night'), {kind: 'white', seed: 505, filterType: 'highpass', frequency: 1450, gain: 0.035});
-    addNoise(profileBuses.get('night'), {kind: 'brown', seed: 506, filterType: 'lowpass', frequency: 310, gain: 0.02});
-    addTone(profileBuses.get('night'), 52, 0.004);
+      ambienceBuses.set(name, bus);
+    }
+    addNoise(ambienceBuses.get('dawn'), {kind: 'pink', seed: 101, filterType: 'bandpass', frequency: 1050, q: 0.28, gain: 0.045});
+    addNoise(ambienceBuses.get('cafe'), {kind: 'pink', seed: 201, filterType: 'bandpass', frequency: 490, q: 0.33, gain: 0.054});
+    addNoise(ambienceBuses.get('campus'), {kind: 'pink', seed: 202, filterType: 'bandpass', frequency: 720, q: 0.2, gain: 0.048});
+    addNoise(ambienceBuses.get('campus'), {kind: 'brown', seed: 203, filterType: 'lowpass', frequency: 215, gain: 0.045});
+    addNoise(ambienceBuses.get('library'), {kind: 'brown', seed: 303, filterType: 'lowpass', frequency: 560, gain: 0.046});
+    addNoise(ambienceBuses.get('rain'), {kind: 'white', seed: 505, filterType: 'bandpass', frequency: 1900, q: 0.45, gain: 0.11});
+    addNoise(ambienceBuses.get('rain'), {kind: 'pink', seed: 506, filterType: 'lowpass', frequency: 550, gain: 0.055});
   }
 
   function initialize() {
@@ -151,20 +144,22 @@
     focusGain.connect(masterGain);
     effectsGain.connect(masterGain);
     masterGain.connect(context.destination);
-    createProfiles();
-    profileBuses.get(currentProfile).gain.value = 1;
+    createAmbience();
+    score = window.createMASULScore?.(context, focusGain, reducedMotion, setParam);
     return true;
   }
 
   function targetVolume() {
-    return enabled && document.visibilityState !== 'hidden' ? volume : 0;
+    return enabled && !dashboardOpen && document.visibilityState !== 'hidden' && currentProfile !== 'silent' ? volume : 0;
   }
 
-  function updateOutput(seconds) {
+  function updateOutput(seconds, focusSeconds = seconds) {
     if (!masterGain) return;
     setParam(masterGain.gain, targetVolume(), seconds);
-    const conversationDuck = conversationActive ? 0.36 : 1;
-    setParam(focusGain.gain, sceneFocus * conversationDuck, Math.min(seconds, 0.45));
+    const conversationDuck = conversationActive ? 0.30 : 1;
+    const motionDuck = reducedMotion.matches ? 0.72 : 1;
+    setParam(focusGain.gain, PROFILES[currentProfile].mix * conversationDuck * motionDuck, focusSeconds);
+    score?.setPlaying(started && targetVolume() > 0);
   }
 
   function updateControls() {
@@ -184,11 +179,16 @@
   }
 
   function crossfadeTo(profile) {
-    if (!context || !profileBuses.has(profile)) return;
-    currentProfile = profile;
-    profileBuses.forEach((bus, name) => {
-      setParam(bus.gain, name === profile ? 1 : 0, CROSSFADE_SECONDS);
+    if (!context) return;
+    const {ambience, cue} = PROFILES[profile];
+    ambienceBuses.forEach((bus, name) => {
+      setParam(bus.gain, name === ambience ? 1 : 0, CROSSFADE_SECONDS);
     });
+    score?.enter(cue || null, CROSSFADE_SECONDS);
+  }
+
+  function canPlayEffects() {
+    return started && targetVolume() > 0 && !reducedMotion.matches;
   }
 
   function makeTone(start, frequency, duration, level, endFrequency) {
@@ -238,14 +238,14 @@
   }
 
   function playBird() {
-    if (!context || currentProfile !== 'morning' || !enabled || reducedMotion.matches) return;
+    if (currentProfile !== 'morning' || !canPlayEffects()) return;
     const now = context.currentTime + 0.04;
     makeTone(now, 1650, 0.18, 0.009, 2250);
     makeTone(now + 0.24, 1850, 0.16, 0.007, 2450);
   }
 
   function playTyping() {
-    if (!context || !enabled || reducedMotion.matches || currentProfile !== 'assignment') return;
+    if (pendingScene?.id !== 'P01' || !canPlayEffects()) return;
     const nowMs = performance.now();
     if (nowMs - lastTypingAt < 85) return;
     lastTypingAt = nowMs;
@@ -254,24 +254,28 @@
   }
 
   function scheduleSceneEffects(scene) {
-    if (!started || !enabled || reducedMotion.matches) return;
+    if (!canPlayEffects()) return;
     const id = String(scene?.id || '');
     if (id === 'P01') playAlarm();
-    if (scene?.notify) playNotification(id === 'P01' ? 1.18 : 0.18);
+    if (scene?.notify && currentProfile !== 'night') playNotification(id === 'P01' ? 1.18 : 0.18);
     if (id === 'T02' || id === 'C00') playFootsteps();
   }
 
   function enterScene(scene) {
+    if (scene?.id === pendingScene?.id) return;
     pendingScene = scene || {};
+    const previousProfile = currentProfile;
     currentProfile = profileForScene(pendingScene);
-    sceneFocus = focusForScene(pendingScene);
     if (!started) return;
-    crossfadeTo(currentProfile);
-    updateOutput(0.4);
+    if (previousProfile !== currentProfile) {
+      crossfadeTo(currentProfile);
+      updateOutput(CROSSFADE_SECONDS);
+    }
     scheduleSceneEffects(pendingScene);
   }
 
   async function start() {
+    if (started) return true;
     enabled = true;
     if (!initialize()) {
       enabled = false;
@@ -286,14 +290,8 @@
       return false;
     }
     started = true;
-    if (pendingScene) {
-      currentProfile = profileForScene(pendingScene);
-      sceneFocus = focusForScene(pendingScene);
-    }
-    profileBuses.forEach((bus, name) => {
-      bus.gain.value = name === currentProfile ? 1 : 0;
-    });
-    updateOutput(0.35);
+    crossfadeTo(currentProfile);
+    updateOutput(0.45);
     updateControls();
     if (pendingScene) scheduleSceneEffects(pendingScene);
     if (!birdTimer) birdTimer = window.setInterval(playBird, 6200);
@@ -318,13 +316,16 @@
   }
 
   function setVolume(percent) {
-    volume = clamp(Number(percent) / 100, 0, MAX_VOLUME);
+    const requested = Number(percent);
+    if (!Number.isFinite(requested)) return;
+    volume = clamp(requested / 100, 0, MAX_VOLUME);
     if (volume > 0 && !enabled) enabled = true;
     updateOutput(0.2);
     updateControls();
   }
 
   function setConversationActive(active) {
+    if (conversationActive === Boolean(active)) return;
     conversationActive = Boolean(active);
     updateOutput(0.3);
   }
@@ -347,19 +348,18 @@
       const consent = document.getElementById('consent');
       if (eligibility?.checked && consent?.checked) start();
     }, true);
-    window.addEventListener('keydown', (event) => {
-      const tag = event.target?.tagName;
-      if (tag === 'TEXTAREA' || tag === 'INPUT') playTyping();
+    document.addEventListener('input', (event) => {
+      if (event.target?.id === 'mayaReplyInput') playTyping();
     });
-    // Follow the chatbot's existing status text so ambience ducks only while a
-    // response is in progress; no chat content is inspected or retained.
-    const statusObserver = new MutationObserver(() => {
-      const responding = Array.from(document.querySelectorAll('[id^="chatStatus"]'))
-        .some((node) => node.textContent.includes('responding'));
-      setConversationActive(responding);
-    });
-    statusObserver.observe(document.body, {subtree: true, childList: true, characterData: true});
+    const dashboard = document.getElementById('researcherDialog');
+    if (dashboard) {
+      new MutationObserver(() => {
+        dashboardOpen = dashboard.open;
+        updateOutput(0.25);
+      }).observe(dashboard, {attributeFilter: ['open']});
+    }
     document.addEventListener('visibilitychange', () => updateOutput(0.25));
+    reducedMotion.addEventListener?.('change', () => updateOutput(0.3));
     updateControls();
   }
 

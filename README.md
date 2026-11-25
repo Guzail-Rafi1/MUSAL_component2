@@ -120,7 +120,7 @@ Do not enable this for live participants unless the PI/HREC and university appro
 - Final observed chatbot use is based on actual saved student prompts. If a participant initially selects independent work and later sends a prompt, the normalized route is `initial_independent_then_chatbot` and the final status is `chatbot_used`.
 - Identifier-like email, URL, student-number, and phone patterns are redacted and flagged. Automated screening is not a guarantee of anonymity; manual review is mandatory.
 - Raw de-identified submissions are immutable and hashed. Reviewed coding/status fields live in separate tables with an audit trail.
-- Audio is synthesized locally, begins after interaction, crossfades at 1.5 seconds, remains quiet, respects reduced-motion preferences, and is never recorded or saved in research data.
+- Original instrumental cues follow dawn, the café, the journey to campus, Maya’s deadline reveal, the rain at dusk and the completed story. During academic choices, writing, chat and reflections, only a quiet room tone plays, with additional ducking while the assistant replies. Audio starts on entering the story, crossfades over 1.5 seconds and stays local to the browser. Reduced-motion mode softens the mix and omits pulses, piano attacks and effects. See [audio provenance](static/assets/AUDIO_LICENSES.md).
 
 See [RESEARCH_DATA_MODEL.md](RESEARCH_DATA_MODEL.md) for the schema/coding contract and [PROTOCOL_REVIEW_STATUS.md](PROTOCOL_REVIEW_STATUS.md) for the outstanding protocol verification gate.
 

@@ -87,7 +87,7 @@
   .hud-right { gap: 5px; }
   .audio-controls { height: 38px; }
   .sound-toggle { height: 29px; }
-  .volume-control { display: none; }
+  .volume-control input { width: 44px; height: 28px; }
   .quiet-btn { padding: 8px 9px; }
 }
 

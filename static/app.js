@@ -879,6 +879,7 @@ async function sendAI(activityNumber, root) {
 
   state.busy = true;
   button.disabled = true;
+  window.MASULAudio?.setConversationActive(true);
   $(`#chatStatus${activityNumber}`, root).textContent = 'AI assistant is responding…';
   const previousAssistant = [...activity.turns].reverse().find((turn) => turn.role === 'assistant');
   const userTurn = {
@@ -930,6 +931,7 @@ async function sendAI(activityNumber, root) {
     $(`#chatStatus${activityNumber}`, root).textContent = 'Check the local AI service or try again.';
     renderHistory(activityNumber, history);
   } finally {
+    window.MASULAudio?.setConversationActive(false);
     state.busy = false;
     button.disabled = false;
   }
