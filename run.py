@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
 from research_analysis import analyze_pending
 from research_export import build_workbook
-from research_store import ResearchStore
+from research_store import GUIDED_CLIENT_VERSION, ResearchStore, requires_ai_exchange
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / 'static'
@@ -66,6 +66,18 @@ ACTIVITY_CONTEXTS = {
         'would be acceptable. Help them explore the dilemma neutrally without deciding for them or claiming a reference is false.')
 }
 
+MAYA_LINES = {
+    'phone': ('See you by the library steps!', 'Got it. I’ll wait just outside the library.'),
+    'workspace': ('Here’s your workspace. The brief, document, chat and resources each have their own tab. Your draft stays here when you switch.',
+                  'This is our workspace. Open any tab to switch tools. Your document stays here while you move around.'),
+    'reflection': ('This screen has four questions about the activity you just finished. Take your time.',
+                   'There are four short reflection questions on this screen. Take them one at a time.'),
+    'privacy': ('Review the three confirmations here. You can still leave without submitting.',
+                'This is the privacy check. If you choose to submit, review each of the three confirmations first.'),
+    'general': ('Want a hand finding something? I can explain how this screen works.',
+                'The options on this screen take you through the story. The clock is just story time.'),
+}
+
 
 def redact_text(value, limit=8000):
     text = str(value if isinstance(value, str) else '')[:limit].replace('\x00', '')
@@ -111,6 +123,8 @@ def normalise_payload(body):
         'protocol_version': str(body.get('protocol_version') or PROTOCOL_VERSION)[:100],
         'client_version': str(body.get('client_version') or 'story-client-v2')[:100], 'activities': []
     }
+    if output['client_version'] == GUIDED_CLIENT_VERSION and len(activities) != 2:
+        raise ValueError('Complete both activities before submitting.')
     for expected, activity in enumerate(activities, 1):
         if not isinstance(activity, dict):
             raise ValueError('Invalid activity record.')
@@ -177,9 +191,23 @@ def normalise_payload(body):
             clean_activity['reflections'].append({'answer': answer, 'redaction_count': int(reflection.get('redaction_count') or 0) + count})
         if APPROVED and any(turn['simulated'] for turn in clean_activity['turns']):
             raise ValueError('Scripted AI output cannot enter approved research storage.')
+        if output['client_version'] == GUIDED_CLIENT_VERSION and clean_activity['completion_status'] != 'complete':
+            raise ValueError('Complete both activities before submitting.')
         if clean_activity['completion_status'] == 'complete':
-            if aid == 1 and (not any(turn['role'] in ('user','student') for turn in clean_activity['turns']) or not any(turn['role'] in ('assistant','ai') for turn in clean_activity['turns'])):
-                raise ValueError('A complete Activity 1 record requires at least one complete AI exchange.')
+            if APPROVED or requires_ai_exchange(aid, output['client_version']):
+                strict_pair = output['client_version'] == GUIDED_CLIENT_VERSION
+                prompt_ids = set()
+                exchange = False
+                for turn in clean_activity['turns']:
+                    if not turn['content'].strip():
+                        continue
+                    if turn['role'] in ('user', 'student'):
+                        prompt_ids.add(turn['turn_id'])
+                    elif prompt_ids and (not strict_pair or turn['follow_up_to_turn_id'] in prompt_ids):
+                        exchange = True
+                        break
+                if not exchange:
+                    raise ValueError(f'A complete Activity {aid} record requires at least one complete AI exchange.')
             if not clean_activity['task_response']['text'].strip() or len(clean_activity['reflections']) != 4 or any(not item['answer'].strip() for item in clean_activity['reflections']) or not clean_activity['selfcheck']:
                 raise ValueError('A complete activity requires its fictional response, four reflections, and privacy self-check.')
         output['activities'].append(clean_activity)
@@ -204,8 +232,7 @@ def call_ollama(prompt, history=None, activity_id=1, document_context=''):
         word in prompt.lower() for word in ('help', 'understand', 'explain')
     )
     response_direction = (
-        'Begin by explaining the known fictional assignment in two clear sentences, then give three neutral ways the student could begin '
-        '(for example understanding, brainstorming, or planning). Do not ask a follow-up question.'
+        'Explain the known fictional assignment briefly and factually. Do not propose a prompt, tell the student how to choose, or ask a follow-up question.'
         if vague_activity_help else
         'Respond directly using the known fictional activity context.'
     )
@@ -219,6 +246,25 @@ def call_ollama(prompt, history=None, activity_id=1, document_context=''):
     }).encode(), headers={'Content-Type': 'application/json'}, method='POST')
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)['message']['content']
+
+
+def maya_reply(cue):
+    """Choose a vetted narrative line using only an authored scene cue."""
+    lines = MAYA_LINES[cue]
+    request = urllib.request.Request(OLLAMA + '/api/chat', data=json.dumps({
+        'model': MODEL, 'stream': False,
+        'messages': [
+            {'role': 'system', 'content': 'Select a warm, natural line for Maya. Reply with only the digit 1 or 2.'},
+            {'role': 'user', 'content': f'Story cue: {cue}\n1. {lines[0]}\n2. {lines[1]}'}
+        ],
+        'options': {'temperature': 0.35, 'num_predict': 6}
+    }).encode(), headers={'Content-Type': 'application/json'}, method='POST')
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            selected = json.load(response)['message']['content'].strip()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        selected = '1'
+    return lines[1] if selected == '2' else lines[0]
 
 
 def offline_response(prompt, activity_id=1, document_context=''):
@@ -274,8 +320,15 @@ class Handler(SimpleHTTPRequestHandler):
 
     def send_json(self, status, value):
         data = json.dumps(value, ensure_ascii=False).encode('utf-8')
-        self.send_response(status); self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Moving to another screen can cancel a pending Maya or status request.
+            return
 
     def read_json(self):
         length = int(self.headers.get('Content-Length', 0))
@@ -317,6 +370,13 @@ class Handler(SimpleHTTPRequestHandler):
             body = self.read_json()
         except Exception:
             return self.send_json(400, {'error': 'Invalid request.'})
+        if not isinstance(body, dict):
+            return self.send_json(400, {'error': 'Invalid request.'})
+        if route == '/api/maya':
+            cue = body.get('cue')
+            if set(body) != {'cue'} or not isinstance(cue, str) or cue not in MAYA_LINES:
+                return self.send_json(400, {'error': 'Unknown story cue.'})
+            return self.send_json(200, {'text': maya_reply(cue)})
         if route == '/api/ai':
             prompt, count = redact_text(body.get('prompt'), 4500)
             try:
@@ -334,7 +394,7 @@ class Handler(SimpleHTTPRequestHandler):
                                             'model': MODEL, 'simulated': False})
             except Exception:
                 if APPROVED:
-                    return self.send_json(503, {'error': 'Approved Qwen endpoint unavailable; no scripted reply was created.'})
+                    return self.send_json(503, {'error': 'The approved AI service is temporarily unavailable.'})
                 answer, _ = redact_text(offline_response(prompt, activity_id, document_context), 8000)
                 return self.send_json(200, {'text': answer, 'accepted_prompt': prompt, 'redaction_count': count,
                                             'accepted_document_context': document_context, 'document_redaction_count': document_redactions,
@@ -376,7 +436,7 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 if route == '/api/research/analyze':
                     if not ANALYSIS_ENABLED:
-                        return self.send_json(409, {'error': 'Qwen research analysis is disabled pending PI approval.'})
+                        return self.send_json(409, {'error': 'Automated research analysis is disabled pending PI approval.'})
                     outcomes = analyze_pending(STORE, OLLAMA, MODEL, body.get('session_code'), body.get('activity_id'), limit=10)
                     return self.send_json(200, {'ok': True, 'outcomes': outcomes})
                 if route == '/api/research/coding/review':

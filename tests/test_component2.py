@@ -72,6 +72,29 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertIsNone(summary['assignment_phrase_overlap_percent'])
         self.assertFalse(any(row['issue_code'] in ('missing_student_prompt', 'missing_ai_response') for row in activity_quality))
 
+    def test_guided_client_requires_and_classifies_both_ai_exchanges(self):
+        record = json.loads(json.dumps(self.fixtures[0]))
+        record['client_version'] = run.GUIDED_CLIENT_VERSION
+        turns = record['activities'][1]['turns']
+        record['activities'][1]['turns'] = []
+        with self.assertRaisesRegex(ValueError, 'Activity 2.*complete AI exchange'):
+            run.normalise_payload(record)
+        record['activities'][1]['turns'] = turns
+        self.store.submit(run.normalise_payload(record))
+        summary = self.store.session_detail(record['session_code'])['summaries']
+        self.assertEqual([item['ai_use_required'] for item in summary], [1, 1])
+        self.assertEqual([item['ai_use_requirement_status'] for item in summary], ['met', 'met'])
+
+    def test_maya_uses_only_vetted_dialogue(self):
+        selected = io.BytesIO(b'{"message":{"content":"2"}}')
+        with patch.object(run.urllib.request, 'urlopen', return_value=selected) as ollama:
+            self.assertEqual(run.maya_reply('phone'), run.MAYA_LINES['phone'][1])
+            payload = json.loads(ollama.call_args.args[0].data)
+            self.assertIn('Story cue: phone', payload['messages'][1]['content'])
+        unexpected = io.BytesIO(b'{"message":{"content":"Free text from model"}}')
+        with patch.object(run.urllib.request, 'urlopen', return_value=unexpected):
+            self.assertEqual(run.maya_reply('phone'), run.MAYA_LINES['phone'][0])
+
     def test_privacy_screening_and_prohibited_story_fields(self):
         normalized = run.normalise_payload(self.fixtures[2])
         self.assertNotIn('synthetic.student@example.test', normalized['activities'][0]['turns'][0]['content'])

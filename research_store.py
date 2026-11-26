@@ -24,6 +24,12 @@ REFLECTION_QUESTIONS = [
 
 CODING_VERSION = 'component2-provisional-v1'
 OBSERVATION_METHOD = 'saved_event_and_5_word_phrase_overlap_v1'
+GUIDED_CLIENT_VERSION = 'story-client-v3'
+
+
+def requires_ai_exchange(activity_id, client_version=None):
+    """Keep the previous demo's Activity 2 rules when interpreting old records."""
+    return int(activity_id) == 1 or client_version == GUIDED_CLIENT_VERSION
 
 
 def utc_now():
@@ -51,7 +57,7 @@ def _words(value):
     return re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)?", str(value or '').lower())
 
 
-def activity_observation(activity):
+def activity_observation(activity, ai_use_required=None):
     """Create descriptive AI-use fields from saved events, never an authorship finding."""
     turns = activity.get('turns', [])
     prompts = [turn for turn in turns if turn.get('role') in ('user', 'student') and str(turn.get('content', '')).strip()]
@@ -63,7 +69,8 @@ def activity_observation(activity):
     initial = next((item for item in decisions if item.get('decision_type') == 'initial_approach'), None)
     initial_id = str((initial or {}).get('selected_option_id') or '')
     observed_use = bool(prompts)
-    ai_use_required = int(activity.get('id', 0)) == 1
+    if ai_use_required is None:
+        ai_use_required = requires_ai_exchange(activity.get('id', 0))
 
     if initial_id == 'independent_work':
         path = 'initial_independent_then_chatbot' if observed_use else 'initial_independent_no_chatbot'
@@ -309,11 +316,12 @@ class ResearchStore:
             connection.execute('INSERT INTO raw_submissions VALUES(?,?,?,?,?,?)',
                                (new_id('RAW'), session_code, raw, total_redactions, now, digest))
             for activity in activities:
-                self._insert_activity(connection, session_code, activity, now, analysis_enabled)
+                ai_required = requires_ai_exchange(activity['id'], payload.get('client_version'))
+                self._insert_activity(connection, session_code, activity, now, analysis_enabled, ai_required)
             self._insert_session_quality(connection, session_code, activities, complete, total_redactions, now)
         return {'duplicate': False, 'session_code': session_code}
 
-    def _insert_activity(self, connection, session_code, activity, now, analysis_enabled):
+    def _insert_activity(self, connection, session_code, activity, now, analysis_enabled, ai_required):
         activity_id = int(activity['id'])
         conversation_id = activity['conversation_id']
         turns = activity.get('turns', [])
@@ -396,7 +404,7 @@ class ResearchStore:
         summary_record = {
             'summary_id': new_id('SUM'), 'session_code': session_code, 'activity_id': activity_id,
             'generation_status': summary_status, 'ai_generated': 1, 'human_review_status': 'pending',
-            'evidence_turn_ids_json': json_text(_evidence(activity)), **activity_observation(activity)
+            'evidence_turn_ids_json': json_text(_evidence(activity)), **activity_observation(activity, ai_required)
         }
         summary_columns = list(summary_record)
         connection.execute(
@@ -410,13 +418,12 @@ class ResearchStore:
                 (new_id('CODE'), session_code, activity_id, category, value, json_text(evidence),
                  f'{method};{CODING_VERSION}', confidence, note, 'pending', None, None, now)
             )
-        self._insert_activity_quality(connection, session_code, activity, simulated_count, now)
+        self._insert_activity_quality(connection, session_code, activity, simulated_count, now, ai_required)
 
-    def _insert_activity_quality(self, connection, session_code, activity, simulated_count, now):
+    def _insert_activity_quality(self, connection, session_code, activity, simulated_count, now, ai_use_required):
         activity_id = int(activity['id'])
         issues = []
         turns = activity.get('turns', [])
-        ai_use_required = activity_id == 1
         if simulated_count:
             issues.append(('simulated_ai', 'warning', 'Contains scripted demo AI output; excluded from real-interaction aggregates.'))
         if ai_use_required and not any(turn.get('role') in ('user', 'student') for turn in turns):

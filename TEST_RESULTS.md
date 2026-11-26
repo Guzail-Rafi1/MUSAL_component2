@@ -1,5 +1,12 @@
 # Test results — 19 November 2026
 
+## Screen-based redesign — 26 November 2026
+
+- All 14 Python research tests and 10 JavaScript audio/static tests passed. The tests cover the two-exchange requirement, exact reflections, identifier screening, synthetic/live distinction, research exports, and Maya’s allowlisted model response and fallback.
+- Chrome completed four synthetic paths covering both breakfast selections, both travel routes, both Activity 1 starting approaches, and all four Activity 2 choices. The browser verified the fictional clock, keyboard-accessible laptop tabs, draft retention, both privacy gates, withdrawal, researcher access, and layouts at 320px and 390px.
+- Each saved browser run contained two distinct conversation IDs, four turns and eight reflection records. Both activities were classified as meeting the interaction requirement.
+- Live local model requests timed out during verification. Browser paths used labelled scripted demo replies and Maya’s authored fallback. The model selection contract was exercised with mocked replies. No Google Sheet sync or live research storage was used in this run.
+
 ## Soundtrack update — 25 November 2026
 
 - All 10 audio/static tests and all 12 research-data tests passed.

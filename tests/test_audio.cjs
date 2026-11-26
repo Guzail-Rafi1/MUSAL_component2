@@ -10,6 +10,7 @@ const root = path.resolve(__dirname, '..');
 const audioSource = fs.readFileSync(path.join(root, 'static', 'audio.js'), 'utf8');
 const scoreSource = fs.readFileSync(path.join(root, 'static', 'score.js'), 'utf8');
 const appSource = fs.readFileSync(path.join(root, 'static', 'app.js'), 'utf8');
+const sceneSource = fs.readFileSync(path.join(root, 'static', 'game-scenes.js'), 'utf8');
 const htmlSource = fs.readFileSync(path.join(root, 'static', 'index.html'), 'utf8');
 const researcherSource = fs.readFileSync(path.join(root, 'static', 'researcher.js'), 'utf8');
 
@@ -71,12 +72,12 @@ function loadAudioDirector({calm = false} = {}) {
 test('the complete screenplay maps to expressive cues and choice-neutral soundscapes', () => {
   const {audio} = loadAudioDirector();
   const scenes = {
-    morning: ['P00', 'P01', 'M00', 'M02', 'M03'],
+    morning: ['P00', 'CONSENT', 'P01', 'PHONE', 'M00', 'M02'],
     cafe: ['M01'],
     campus: ['T00', 'T01', 'T02'],
     deadline: ['C00'],
     library: ['C10'],
-    assignment: ['C01', 'C02', 'C03', 'A1_INTRO', 'A1_WORK', 'A1_REFLECTION', 'A2_INTRO', 'A2_WORK', 'A2_REFLECTION', 'END_CARD'],
+    assignment: ['A1_INTRO', 'A1_WORK', 'A1_REFLECTION', 'A2_INTRO', 'A2_WORK', 'A2_REFLECTION', 'END_CARD'],
     night: ['BRIDGE'],
     closing: ['COMPLETE'],
     silent: ['LEFT']
@@ -102,7 +103,7 @@ test('the score starts on interaction, crossfades, and leaves the research decis
   assert.ok(played.some((note) => note.wave === 3), 'deadline uses a bass pulse');
   const startOfStudy = played.length;
   audio.enterScene({id: 'C10'});
-  audio.enterScene({id: 'C01'});
+  audio.enterScene({id: 'A1_INTRO'});
   audio.enterScene({id: 'A1_WORK'});
   assert.equal(context.gains[1].ramps.at(-1).value, 0.30);
   audio.setConversationActive(true);
@@ -133,14 +134,14 @@ test('reduced-motion users get quiet sustained harmony without pulses or scene e
   assert.equal(context.gains[1].ramps.at(-1).value, 0.72);
 });
 
-test('all research-relevant choice destinations are registered separately', () => {
-  const destinations = [
-    'M01', 'M02', 'C01', 'C02'
-  ];
-  for (const id of destinations) {
-    assert.match(appSource, new RegExp(`\\n  ${id}:`), `missing authored scene ${id}`);
+test('every authored screen has an audio profile and a valid destination', () => {
+  const {audio} = loadAudioDirector();
+  const scenes = vm.runInNewContext(sceneSource + '\nSTORY_SCENES');
+  for (const [id, screen] of Object.entries(scenes)) {
+    assert.equal(audio.profileForScene({id}) === 'silent', id === 'LEFT', id);
+    for (const option of screen.options || []) assert.ok(scenes[option.to], option.to);
   }
-  assert.match(appSource, /window\.MASULAudio\?\.enterScene\(\{id: scene\.id/);
+  assert.match(appSource, /window\.MASULAudio\?\.enterScene\(\{id, notify: scene.notify\}/);
 });
 
 test('audio controls are accessible, quiet by default, and capped', () => {
@@ -163,59 +164,41 @@ test('audio and story flags cannot enter the research payload', () => {
 });
 
 test('fixed scenarios and required reflections remain exact', () => {
-  assert.equal((appSource.match(/data-protocol="1"/g) || []).length, 1);
-  assert.equal((appSource.match(/data-protocol="2"/g) || []).length, 1);
+  const activities = vm.runInNewContext(sceneSource + '\nACTIVITIES');
+  assert.equal(activities[1].scenario, 'A');
+  assert.equal(activities[2].scenario, 'B');
+  assert.match(activities[1].protocol, /Do not ask AI to write a final answer for submission/);
+  assert.match(activities[2].protocol, /unsure whether the references are real/);
   for (const question of [
     'What was your main purpose in using AI for this activity?',
     'Did you change, reject, verify, or directly accept any AI output? Briefly explain.',
     'Would you acknowledge or disclose AI use in this situation? Why or why not?',
     'What, if any, academic integrity risk did you notice in this activity?'
-  ]) assert.ok(appSource.includes(question));
+  ]) assert.ok(sceneSource.includes(question));
 });
 
-test('Activity 1 provides an independent document path with optional AI and no marks', () => {
-  assert.ok(appSource.includes('Write a short fictional report explaining how AI could support learning without taking over the student’s thinking.'));
-  assert.ok(appSource.includes('Do not start yet.'));
-  assert.ok(appSource.includes('Moving forward, you will complete this assignment during Activity 1.'));
-  assert.match(appSource, /id="activity1Assignment"/);
-  assert.match(appSource, /href="#activity1Assignment"/);
-  assert.match(appSource, /id="documentPanel\$\{activityNumber\}"/);
-  assert.match(appSource, /id="aiPanel\$\{activityNumber\}"/);
-  assert.match(appSource, /id="acceptAnswer\$\{activityNumber\}"/);
-  assert.match(appSource, /data-workspace-fullscreen/);
-  assert.match(appSource, /data-workspace-view="document"/);
-  assert.match(appSource, /data-workspace-view="ai"/);
-  assert.match(appSource, /hasAcceptedAnswer/);
-  assert.match(appSource, /id="mayaReplyInput"/);
-  assert.match(appSource, /id="workspaceClock\$\{activityNumber\}"/);
-  assert.ok(appSource.includes('Were you aware the assignment is due tonight, not next week?'));
-  assert.match(appSource, /independentFirstDraft \|\| hasExchange/);
-  assert.doesNotMatch(appSource, /Keep selected ideas in my report|Check and reshape my report|Finish without AI wording/);
-  assert.match(appSource, /openRequiredReflection/);
-  assert.match(appSource, /const reflectionId = `A\$\{activityNumber\}_REFLECTION`/);
-  assert.match(appSource, /No marks or quality score are calculated/);
-  assert.doesNotMatch(appSource, /ethical score|misconduct probability/i);
+test('the laptop has four independent tabs and no study scoring', () => {
+  for (const tab of ['brief', 'document', 'chat', 'resources']) assert.ok(appSource.includes(`id="panel-${tab}"`));
+  assert.match(sceneSource, /research: 'independent_work', tab: 'document'/);
+  assert.match(appSource, /requires one AI prompt and reply before reflection/);
+  assert.match(appSource, /story.replaceChildren\(root\)/);
+  assert.doesNotMatch(appSource, /ethical score|misconduct probability|localStorage|sessionStorage/i);
 });
 
 test('Activity 2 shows the unverified AI assignment and captures decision plus acknowledgement', () => {
-  assert.ok(appSource.includes('A friend showed me her completed assignment and said it was generated using AI.'));
-  assert.match(appSource, /class="ai-generated-assignment"/);
-  assert.match(appSource, /The claim and reference have not been independently checked/);
+  assert.match(sceneSource, /The claim and reference have not been independently checked/);
   for (const label of ['Ask AI questions', 'Check the information', 'Edit the answer', 'Consider using it']) {
-    assert.ok(appSource.includes(`option('${label}'`), label);
+    assert.ok(sceneSource.includes(`choice('${label}'`), label);
   }
-  assert.match(appSource, /id="disclosureResponse\$\{activityNumber\}"/);
-  assert.match(appSource, /activity\.reflections\[2\] = disclosureText/);
-  assert.match(appSource, /will prefill Reflection Question 3/);
-  assert.match(appSource, /The AI assistant is optional/);
-  assert.doesNotMatch(appSource, /Check sources and claims first|Adapt it and consider disclosure|Leave the generated answer out/);
-  assert.match(appSource, /renderScene\('END_CARD'\)/);
+  assert.match(appSource, /id="disclosureResponse2"/);
+  assert.match(appSource, /activity\.reflections\[2\] = disclosure.value/);
+  assert.match(appSource, /This prefills Reflection 3/);
 });
 
 test('participant and researcher interfaces hide model branding', () => {
   assert.doesNotMatch(htmlSource, /Qwen|Ollama/i);
   assert.doesNotMatch(researcherSource, /Qwen|Ollama|\['model_name','Model'\]/i);
   assert.doesNotMatch(appSource, /QWEN AI|QWEN AVAILABLE|Qwen runs locally|Response received from \$\{response\.model\}|Check Ollama/i);
-  assert.match(appSource, /AI ASSISTANT/);
-  assert.match(appSource, /AI AVAILABLE · DEMO/);
+  assert.match(appSource, /AI assistant/);
+  assert.match(htmlSource, /Synthetic demo/);
 });

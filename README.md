@@ -1,8 +1,12 @@
 # MASUL: Between the Lines — Component 2
 
-This repository contains the existing scroll-driven story game plus a normalized Component 2 research prototype. It preserves the story, branches, animation, locally hosted Qwen/Ollama chat, and adaptive audio. It does not contain Component 3, interviews, grades, ethical scores, or misconduct predictions.
+MASUL Component 2 is a screen-by-screen campus story with a normalized research backend, locally hosted Qwen/Ollama chat, and adaptive audio. The participant chooses a fictional route through campus and completes two non-assessed AI activities.
 
-> **Status:** synthetic/demo-only. The Component 2 Protocol v1.0 has been inspected. The new persistent document/AI workspace and fictional report field are interface/instrument adaptations that still require PI review and any necessary HREC amendment before live use.
+The participant flow runs from consent through the phone alarm, Maya’s message, breakfast and travel choices, and the library. The laptop independently opens Assignment, Document, AI chat and Resources. In Activity 1, participants choose whether to start in the document or the AI chat. Both activities require one complete AI exchange and their own four protocol reflection answers before final privacy review. Each activity has a separate conversation ID and draft.
+
+Maya’s contextual pop-ups and phone reply use a short allowlist of authored dialogue. When the local model is available it selects a line from that list using only a scene cue. The app displays the authored fallback immediately. Maya’s dialogue, navigation, story selections and fictional clock are excluded from the research payload. The workspace Resources contain the participant instructions drawn from the protocol. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
+
+> **Status:** synthetic/demo-only. The redesigned interface and additional instrument fields still require PI review and any necessary HREC amendment before live use. See [the protocol review](PROTOCOL_REVIEW_STATUS.md).
 
 ## Start the prototype
 
@@ -38,7 +42,7 @@ Qwen receives only the saved, de-identified activity record. Its three summaries
 
 ## Researcher dashboard
 
-Select **Researcher** in the fixed header. The dashboard provides:
+Select **Researcher** in the footer. The dashboard provides:
 
 - session/activity completion, prompt, follow-up, real/scripted AI, and review counts;
 - inspection of decisions, individual turns, task responses, exact reflections, summaries, and quality warnings;
@@ -108,7 +112,7 @@ python run.py
 
 For local Windows testing, after completing steps 1–4, double-click `START_MASUL_GOOGLE_SHEETS.bat`. It securely prompts for the `/exec` URL and Script Property secret, keeps the secret only in the running process, and starts the app with Google sync enabled. Running plain `py run.py` intentionally starts without Google sync unless the environment variables are already configured.
 
-On each successful submission, the receiver refreshes only the named `01_Sessions` through `12_Overview` tabs with a current, duplicate-safe snapshot. Other tabs are left alone. If Google is temporarily unavailable, the normalized record remains available for retry/export and demo mode also writes the local Excel fallback. The participant-facing completion page reports which destination succeeded without exposing the webhook or secret.
+On each successful submission, the receiver refreshes only the named `01_Sessions` through `12_Overview` tabs with a current, duplicate-safe snapshot. Other tabs are left alone. If Google is temporarily unavailable, the normalized record remains available for retry/export and demo mode also writes the local Excel fallback. The participant receives a submission confirmation and researchers can review the saved record in the dashboard.
 
 Do not enable this for live participants unless the PI/HREC and university approve the Google Workspace account, Sheet access, retention, withdrawal, and storage workflow. A personal Google account is not approved research storage merely because the integration works.
 
@@ -120,7 +124,7 @@ Do not enable this for live participants unless the PI/HREC and university appro
 - Final observed chatbot use is based on actual saved student prompts. If a participant initially selects independent work and later sends a prompt, the normalized route is `initial_independent_then_chatbot` and the final status is `chatbot_used`.
 - Identifier-like email, URL, student-number, and phone patterns are redacted and flagged. Automated screening is not a guarantee of anonymity; manual review is mandatory.
 - Raw de-identified submissions are immutable and hashed. Reviewed coding/status fields live in separate tables with an audit trail.
-- Original instrumental cues follow dawn, the café, the journey to campus, Maya’s deadline reveal, the rain at dusk and the completed story. During academic choices, writing, chat and reflections, only a quiet room tone plays, with additional ducking while the assistant replies. Audio starts on entering the story, crossfades over 1.5 seconds and stays local to the browser. Reduced-motion mode softens the mix and omits pulses, piano attacks and effects. See [audio provenance](static/assets/AUDIO_LICENSES.md).
+- Original instrumental cues follow dawn, the café, the journey to campus, Maya’s deadline reveal, the second message and the completed story. During academic choices, writing, chat and reflections, only a quiet room tone plays, with additional ducking while the assistant replies. Audio starts on entering the story, crossfades over 1.5 seconds and stays local to the browser. Reduced-motion mode softens the mix and omits pulses, piano attacks and effects. See [audio provenance](static/assets/AUDIO_LICENSES.md).
 
 See [RESEARCH_DATA_MODEL.md](RESEARCH_DATA_MODEL.md) for the schema/coding contract and [PROTOCOL_REVIEW_STATUS.md](PROTOCOL_REVIEW_STATUS.md) for the outstanding protocol verification gate.
 
@@ -150,18 +154,10 @@ node --check static/app.js
 node --check static/researcher.js
 ```
 
-The browser branch test requires a local Chrome/Edge DevTools endpoint on port `9223`, then runs:
+The browser branch test requires a local Chrome/Edge DevTools endpoint on port `9223` and a synthetic server with Google Sheets sync disabled. Run it against a separate demo data directory. Override the app and browser addresses with `MASUL_APP_URL` and `MASUL_CDP_URL` if needed.
 
 ```powershell
 node tests/browser_story_test.mjs
 ```
 
-It covers the complete current coffee/orange-juice opening, both Activity 1 starting approaches, direct workspace-to-reflection transitions, all four Activity 2 initial actions, Activity 2 with and without optional chatbot use, both activities, required task responses and reflections, responsive phone layout, the cinematic background phases, adaptive audio, and the researcher dashboard. See [TEST_RESULTS.md](TEST_RESULTS.md) for the latest verified run.
-
-Activity 1 now presents its fictional short-report assignment on the homepage. The in-story link returns to that brief, and the activity workspace keeps the report document and local Qwen assistant side-by-side. The workspace fills approximately one screen, supports split, document-only and AI-only views, and can enter a distraction-free full-screen mode. A participant who chose to begin independently is taken to the document—not an opened AI conversation—and may minimize either panel without losing the session draft. After reviewing the document, the participant explicitly accepts that version as the fictional task response; another edit requires it to be accepted again. The final check confirms completion and privacy only; protocol v1.0 prohibits marks or performance grading.
-
-After the Activity 1 report is saved, the interface opens the four required reflections directly. The former “keep ideas / reshape / finish without AI wording” cards and their intermediate story scenes have been removed. How the participant used AI output is captured by exact Reflection Question 2 instead of an extra button choice.
-
-Activity 2 now shows a fictional completed answer that Maya says a friend generated with AI. It is clearly labelled unverified: polished wording is not treated as evidence that its claims or references are accurate. The participant chooses whether to ask AI questions, check the information, edit the answer, or consider using it, then records a decision explanation and whether they would acknowledge the AI use. The chatbot panel is optional. Saving the two written answers opens the four reflections directly; the former second set of output-handling cards and branch scenes have been removed. The acknowledgement prefills exact Reflection Question 3 and remains editable. Excel keeps any chronological prompts and responses in `04_AI_Turns`, the decision explanation in `06_Task_Responses`, and the four separate reflection answers—including acknowledgement—in `07_Reflections`.
-
-The opening story now follows the alarm, Maya’s interactive phone message, leaving home, a coffee or orange-juice choice, the bus journey, Maya’s deadline reveal outside the library, and the choice to start independently or open AI learning support. The fictional phone reply remains in browser memory only and is excluded from the research payload. Original generated image provenance is documented in `static/assets/IMAGE_ASSETS.md`.
+The test covers the phone opening, both breakfast and travel branches, both Activity 1 starts, all four Activity 2 approaches, all laptop panels, eight reflections, privacy gating, submission, withdrawal, and the researcher dashboard. See [TEST_RESULTS.md](TEST_RESULTS.md). The generated illustrations are documented in [image provenance](static/assets/IMAGE_ASSETS.md).

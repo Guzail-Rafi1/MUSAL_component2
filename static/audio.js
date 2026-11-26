@@ -34,20 +34,20 @@
   let conversationActive = false;
   let dashboardOpen = false;
   let volume = 0.18;
-  let lastTypingAt = 0;
   let birdTimer = null;
+  let alarmNotes = [];
   const ambienceBuses = new Map();
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
   function profileForScene(scene) {
     const id = String(scene?.id || '');
-    if (/^(P00|P01|M00|M02|M03)$/.test(id)) return 'morning';
+    if (/^(P00|CONSENT|P01|PHONE|M00|M02)$/.test(id)) return 'morning';
     if (id === 'M01') return 'cafe';
     if (/^T0[0-2]$/.test(id)) return 'campus';
     if (id === 'C00') return 'deadline';
     if (id === 'C10') return 'library';
-    if (/^(C0[1-3]|A[12]_(INTRO|WORK|REFLECTION)|END_CARD)$/.test(id)) return 'assignment';
+    if (/^(A[12]_(INTRO|WORK|REFLECTION)|END_CARD)$/.test(id)) return 'assignment';
     if (id === 'BRIDGE') return 'night';
     if (id === 'COMPLETE') return 'closing';
     return 'silent';
@@ -204,12 +204,13 @@
     oscillator.connect(gain).connect(effectsGain);
     oscillator.start(start);
     oscillator.stop(start + duration + 0.03);
+    return oscillator;
   }
 
   function playAlarm() {
     if (!context) return;
     const now = context.currentTime + 0.08;
-    [0, 0.36, 0.72].forEach((offset, index) => makeTone(now + offset, index % 2 ? 510 : 440, 0.22, 0.025));
+    alarmNotes = [0, 0.36, 0.72].map((offset, index) => makeTone(now + offset, index % 2 ? 510 : 440, 0.22, 0.025));
   }
 
   function playNotification(delay) {
@@ -244,25 +245,20 @@
     makeTone(now + 0.24, 1850, 0.16, 0.007, 2450);
   }
 
-  function playTyping() {
-    if (pendingScene?.id !== 'P01' || !canPlayEffects()) return;
-    const nowMs = performance.now();
-    if (nowMs - lastTypingAt < 85) return;
-    lastTypingAt = nowMs;
-    const now = context.currentTime;
-    makeTone(now, 720 + Math.random() * 90, 0.025, 0.009);
-  }
-
   function scheduleSceneEffects(scene) {
     if (!canPlayEffects()) return;
     const id = String(scene?.id || '');
     if (id === 'P01') playAlarm();
-    if (scene?.notify && currentProfile !== 'night') playNotification(id === 'P01' ? 1.18 : 0.18);
+    if (scene?.notify && currentProfile !== 'night') playNotification(0.18);
     if (id === 'T02' || id === 'C00') playFootsteps();
   }
 
   function enterScene(scene) {
     if (scene?.id === pendingScene?.id) return;
+    if (pendingScene?.id === 'P01' && context) {
+      for (const note of alarmNotes) note?.stop(context.currentTime + 0.02);
+      alarmNotes = [];
+    }
     pendingScene = scene || {};
     const previousProfile = currentProfile;
     currentProfile = profileForScene(pendingScene);
@@ -300,13 +296,9 @@
 
   function toggle() {
     if (!started) {
-      if (enabled) {
-        enabled = false;
-        updateControls();
-      } else {
-        enabled = true;
-        start();
-      }
+      enabled = !enabled;
+      if (enabled && pendingScene && !['P00', 'CONSENT', 'LEFT'].includes(pendingScene.id)) start();
+      else updateControls();
       return;
     }
     enabled = !enabled;
@@ -348,8 +340,10 @@
       const consent = document.getElementById('consent');
       if (eligibility?.checked && consent?.checked) start();
     }, true);
-    document.addEventListener('input', (event) => {
-      if (event.target?.id === 'mayaReplyInput') playTyping();
+    document.addEventListener('click', (event) => {
+      if (event.target.closest?.('#sendMayaReply') && canPlayEffects()) {
+        makeTone(context.currentTime, 735, 0.045, 0.012, 480);
+      }
     });
     const dashboard = document.getElementById('researcherDialog');
     if (dashboard) {
