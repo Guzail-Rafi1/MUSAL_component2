@@ -6,6 +6,7 @@ import {join} from 'node:path';
 const cdpBase = process.env.MASUL_CDP_URL || 'http://127.0.0.1:9223';
 const appUrl = process.env.MASUL_APP_URL || 'http://127.0.0.1:8766/';
 const screenshots = process.env.MASUL_SCREENSHOTS;
+const routeCount = Number(process.env.MASUL_TEST_PATHS || 2);
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const status = await fetch(new URL('/api/status', appUrl)).then((response) => response.json());
 assert.equal(status.synthetic_only, true, 'Browser tests submit fictional data only');
@@ -81,7 +82,8 @@ async function click(selector) {
 async function setValue(id, value) {
   await evaluate(`(() => {
     const field = document.getElementById(${JSON.stringify(id)});
-    field.value = ${JSON.stringify(value)};
+    if (field.isContentEditable) field.textContent = ${JSON.stringify(value)};
+    else field.value = ${JSON.stringify(value)};
     field.dispatchEvent(new Event('input', {bubbles: true}));
   })()`);
 }
@@ -109,10 +111,24 @@ async function capture(name) {
   await writeFile(join(screenshots, name + '.png'), Buffer.from(data, 'base64'));
 }
 
-async function workspace(id, startingTab, index) {
+async function workspace(id, index) {
+  const chatFirst = index % 2 === 1;
+  const prompt = id === 1
+    ? 'In two sentences, what is the difference between a hint and an answer?'
+    : 'In two sentences, what can I know about a reference merely by seeing it written down?';
+  const ask = async (message, expectedCount = 1) => {
+    await setValue(`prompt${id}`, message);
+    await click(`#send${id}`);
+    await waitFor(`document.querySelectorAll('.chat-turn.assistant').length === ${expectedCount} || document.querySelector('#send${id}').textContent === 'Retry'`, 'AI reply', 128000);
+    assert.equal(await evaluate("document.querySelectorAll('.chat-turn.assistant').length"), expectedCount,
+      await evaluate(`document.querySelector('#chatStatus${id}').textContent`));
+  };
   await screen(`A${id}_WORK`);
-  assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), startingTab);
+  assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), 'brief');
+  if (id === 2) assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
   assert.equal(await evaluate("document.querySelectorAll('[role=tab]').length"), 4);
+  assert.equal(await evaluate("document.querySelector('#mayaGuide').hidden"), true);
+  await click('#mayaHelp');
   assert.equal(await evaluate("document.querySelector('#mayaGuide').hidden"), false);
   await click('#dismissGuide');
   await click('#tab-resources');
@@ -120,29 +136,78 @@ async function workspace(id, startingTab, index) {
   await evaluate("document.querySelector('#tab-resources').dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true}))");
   assert.equal(await evaluate('document.activeElement.id'), 'tab-brief');
   assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), false);
+  if (chatFirst) {
+    await click('#tab-chat');
+    await ask(prompt);
+    await click(`#acceptAnswer${id}`);
+    assert.match(await evaluate(`document.querySelector('#workspaceStatus${id}').textContent`), /written response/);
+  }
   await click('#tab-document');
   const response = `Fictional work for activity ${id} in branch ${index}.`;
   await setValue(`taskResponse${id}`, response);
   if (id === 2) await setValue('disclosureResponse2', 'This is my fictional acknowledgement explanation.');
+  await evaluate(`(() => {
+    const editor = document.querySelector('#taskResponse${id}');
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  })()`);
+  await click('[data-edit="bold"]');
+  assert.ok(await evaluate(`document.querySelector('#taskResponse${id} :is(b,strong)') !== null`));
+  await click('#splitTools');
+  assert.equal(await evaluate("document.querySelector('#panel-document').hidden || document.querySelector('#panel-chat').hidden"), false);
+  if (index === 0) {
+    await setValue('splitRatio', '61');
+    assert.equal(await evaluate("document.querySelector('#splitValue').textContent"), '61%');
+    const ratio = await evaluate("document.querySelector('#panel-document').offsetWidth / document.querySelector('.laptop-screen').offsetWidth");
+    assert.ok(Math.abs(ratio - .61) < .03, `split ratio is ${ratio}`);
+    if (id === 1) await capture('desktop-split');
+  }
+  await click('#expandWorkspace');
+  assert.equal(await evaluate("document.querySelector('#expandWorkspace').getAttribute('aria-pressed')"), 'true');
+  await click('#expandWorkspace');
+  await click('#closeTool');
+  await click('#closeTool');
+  assert.equal(await evaluate("document.querySelector('#panel-desktop').hidden"), false);
+  await click('#tab-document');
+  assert.equal(await evaluate(`document.querySelector('#taskResponse${id} :is(b,strong)').textContent`), response);
   if (index === 0 && id === 1) {
     await waitFor("document.querySelector('#storyClock').textContent !== '09:15'", 'fictional clock advancing');
     assert.equal(await evaluate("document.querySelector('#A1_WORK') !== null"), true);
   }
   if (index === 1 && id === 1) await capture('mobile-workspace');
-  await click(`#acceptAnswer${id}`);
-  assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), 'chat');
-  assert.match(await evaluate(`document.querySelector('#workspaceStatus${id}').textContent`), /requires one AI prompt and reply/);
-  assert.equal(await evaluate("document.querySelectorAll('.chat-turn').length"), 0);
+  if (!chatFirst) {
+    await click(`#acceptAnswer${id}`);
+    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), 'document');
+    assert.match(await evaluate(`document.querySelector('#workspaceStatus${id}').textContent`), /one live exchange/);
+    assert.equal(await evaluate("document.querySelectorAll('.chat-turn').length"), 0);
+    await click('#tab-chat');
+  }
   if (index === 0 && id === 1) {
     await setValue('prompt1', 'Use example@example.test.');
     await click('#send1');
     assert.match(await evaluate("document.querySelector('#toast').textContent"), /identifiers/);
+    await evaluate(`(() => {
+      const original = window.fetch;
+      window.fetch = (...args) => {
+        if (args[0] !== '/api/ai') return original(...args);
+        window.fetch = original;
+        return Promise.resolve(Response.json({error: 'The local AI service is unavailable.'}, {status: 503}));
+      };
+    })()`);
+    await setValue('prompt1', 'Explain the difference between a hint and an answer in two sentences.');
+    await click('#send1');
+    await waitFor("document.querySelector('#send1').textContent === 'Retry'", 'retry after an outage');
+    assert.equal(await evaluate("document.querySelector('.chat-turn.assistant')"), null);
+    assert.match(await evaluate("document.querySelector('#prompt1').value"), /hint and an answer/);
+    await check('shareDraft');
   }
-  await setValue(`prompt${id}`, `Explain the fictional context for activity ${id}.`);
-  await click(`#send${id}`);
-  await waitFor("document.querySelector('.chat-turn.assistant')", 'AI reply', 70000);
+  if (!chatFirst) await ask(prompt);
+  if (index === 0 && id === 1) await ask('Give one short example of the distinction you just described.', 2);
   await click('#tab-document');
-  assert.equal(await evaluate(`document.querySelector('#taskResponse${id}').value`), response);
+  assert.equal(await evaluate(`document.querySelector('#taskResponse${id}').textContent`), response);
   await click(`#acceptAnswer${id}`);
   await screen(`A${id}_REFLECTION`);
   const labels = await evaluate("Array.from(document.querySelectorAll('.reflection-field label'), (label) => label.textContent)");
@@ -163,7 +228,7 @@ async function workspace(id, startingTab, index) {
 try {
   await command('Page.enable');
   await command('Runtime.enable');
-  for (let index = 0; index < 4; index++) {
+  for (let index = 0; index < routeCount; index++) {
     await navigate(index === 1 ? 390 : index === 2 ? 320 : 1440, index === 2 ? 700 : 900);
     assert.equal(await evaluate('window.MASULAudio.getSnapshot().started'), false);
     if (index === 0) await capture('desktop-start');
@@ -174,35 +239,52 @@ try {
     await check('eligibility', 'consent');
     await click('#startStory');
     await screen('P01');
+    assert.equal(await evaluate("document.querySelector('#storyClock').textContent"), '—');
     assert.equal(await evaluate("document.querySelector('#toast').classList.contains('show')"), false);
     await waitFor('window.MASULAudio.getSnapshot().started', 'audio after consent');
     await click('#stopAlarm');
+    await screen('WAKE');
+    assert.equal(await evaluate("document.querySelector('#storyClock').textContent"), '08:05');
+    await click('#openMayaMessage');
     await screen('PHONE');
-    await click('#sendMayaReply');
-    assert.match(await evaluate("document.querySelector('#mayaThread').textContent"), /Delivered/);
+    if (index === 0) {
+      await setValue('mayaMessage', 'I am by the oak tree. What should I do next?');
+      await click('#sendMayaReply');
+      await waitFor("document.querySelectorAll('#mayaThread .received').length > 1 || document.querySelector('#mayaStatus').textContent.includes('unavailable')", 'Maya phone reply', 128000);
+      assert.equal(await evaluate("document.querySelectorAll('#mayaThread .received').length"), 2,
+        await evaluate("document.querySelector('#mayaStatus').textContent"));
+    }
     if (index === 1) await capture('mobile-maya');
     await click('#getReady');
     await click(`#M00 [data-choice="${index % 2}"]`);
     await screen(index % 2 ? 'M02' : 'M01');
     await click('.single-choice button');
+    await screen('CLASS');
+    await click('#openTransport');
     await screen('T00');
-    await click(`#T00 [data-choice="${index < 2 ? 0 : 1}"]`);
-    await screen(index < 2 ? 'T01' : 'T02');
+    await click(`#T00 [data-choice="${index % 2}"]`);
+    await screen(index % 2 ? 'T02' : 'T01');
     await click('.single-choice button');
     await screen('C00');
     assert.equal(await evaluate('window.MASULAudio.getSnapshot().currentProfile'), 'deadline');
+    if (index === 0) {
+      await click('.library-conversation summary');
+      await setValue('mayaMessage', 'Do you remember where I was waiting?');
+      await click('#sendMayaReply');
+      await waitFor("document.querySelector('#mayaThread .received') || document.querySelector('#mayaStatus').textContent.includes('unavailable')", 'Maya library reply', 128000);
+      assert.match(await evaluate("document.querySelector('#mayaThread .received')?.textContent || ''"), /oak tree/i);
+    }
     await click('.single-choice button');
     await screen('C10');
     await click('.single-choice button');
     await screen('A1_INTRO');
-    await click(`#A1_INTRO [data-choice="${index % 2}"]`);
-    await workspace(1, index % 2 ? 'chat' : 'document', index);
+    await click('#openLaptop');
+    await workspace(1, index);
     await screen('BRIDGE');
     await click('#openActivity2');
     await screen('A2_INTRO');
-    assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
-    await click(`#A2_INTRO [data-choice="${index}"]`);
-    await workspace(2, ['chat', 'brief', 'document', 'brief'][index], index);
+    await click('#openLaptop');
+    await workspace(2, index);
     await screen('END_CARD');
     await click('#submitRecord');
     assert.equal(await evaluate("document.querySelector('#END_CARD') !== null"), true);
@@ -213,9 +295,13 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v3');
+    assert.equal(detail.session.client_version, 'story-client-v4');
     assert.equal(new Set(detail.turns.map((turn) => turn.conversation_id)).size, 2);
-    assert.equal(detail.turns.length, 4);
+    assert.equal(detail.turns.length, index === 0 ? 6 : 4);
+    assert.ok(detail.turns.every((turn) => !turn.simulated && /^qwen/i.test(turn.model_name)));
+    assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 1 : 0);
+    assert.equal(detail.turns.some((turn) => turn.document_context), index === 0);
+    assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint/i);
     assert.equal(detail.reflections.length, 8);
     assert.deepEqual(detail.summaries.map((summary) => summary.ai_use_requirement_status), ['met', 'met']);
     await click('#closeStudy');
@@ -230,9 +316,9 @@ try {
   await screen('LEFT');
   assert.match(await evaluate("document.querySelector('#LEFT').textContent"), /Nothing was submitted/);
   await click('#researcherBtn');
-  await waitFor("document.querySelectorAll('#researchSessions .session-button').length >= 4", 'saved researcher records');
+  await waitFor(`document.querySelectorAll('#researchSessions .session-button').length >= ${routeCount}`, 'saved researcher records');
   assert.deepEqual(runtimeErrors, []);
-  console.log('PASS withdrawal, researcher access, and mobile layout at 320px and 390px');
+  console.log('PASS withdrawal and researcher access, with no uncaught browser errors');
 } finally {
   socket.close();
 }

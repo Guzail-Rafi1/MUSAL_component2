@@ -49,7 +49,7 @@ Never commit either value to GitHub.
 | `MASUL_GOOGLE_SHEETS_SECRET` | The exact value of the Apps Script `MASUL_WEBHOOK_SECRET` Script Property |
 | `MASUL_ADMIN_KEY` | A separate strong private password for the Researcher dashboard |
 
-Do not add `MASUL_APPROVED=1` merely to remove the demo label. Approved mode is a research governance control: it also requires university-approved storage and a reachable approved AI endpoint. The hosted demo uses clearly labelled scripted fallback replies because a laptop-local Ollama service is not reachable from Render.
+Approved mode requires university-approved storage and processing. For a hosted demo with working chat, configure `MASUL_OLLAMA_URL` to an authorized private Ollama endpoint reachable by the Render server, and set `MASUL_OLLAMA_MODEL` to its installed local Qwen model. A hosted service’s loopback address refers to the hosting instance. The story can open with the model offline, but the two activities require genuine replies and cannot be submitted until the model is available.
 
 ## After deployment
 

@@ -1,5 +1,11 @@
 # Test results — 19 November 2026
 
+## Live Qwen and interactive workspace — 26 November 2026
+
+- 17 Python research tests and 11 JavaScript tests passed, including outage responses, verification of live exchanges, and exclusion of optional workspace events.
+- Headless Chrome completed three first-time journeys at 1440px, 390px and 320px with the installed local Qwen model. Tests covered the phone alarm and 8:05 reveal, notification flow, both travel choices, Maya recalling a fictional detail across scenes, AI-first and document-first work, formatting, split view, resizing, closing and reopening, and retry after a simulated connection error.
+- The completed synthetic submissions contained two separate real AI conversations per session, linked follow-up turns where sent, eight reflections, and the required privacy confirmations. Optional draft sharing was verified. Maya’s messages, proof fields and workspace events were absent from the researcher records. Google Sheets sync was disabled during these runs.
+
 ## Screen-based redesign — 26 November 2026
 
 - All 14 Python research tests and 10 JavaScript audio/static tests passed. The tests cover the two-exchange requirement, exact reflections, identifier screening, synthetic/live distinction, research exports, and Maya’s allowlisted model response and fallback.

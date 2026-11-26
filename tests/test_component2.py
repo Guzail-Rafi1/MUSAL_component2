@@ -85,15 +85,60 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual([item['ai_use_required'] for item in summary], [1, 1])
         self.assertEqual([item['ai_use_requirement_status'] for item in summary], ['met', 'met'])
 
-    def test_maya_uses_only_vetted_dialogue(self):
-        selected = io.BytesIO(b'{"message":{"content":"2"}}')
-        with patch.object(run.urllib.request, 'urlopen', return_value=selected) as ollama:
-            self.assertEqual(run.maya_reply('phone'), run.MAYA_LINES['phone'][1])
-            payload = json.loads(ollama.call_args.args[0].data)
-            self.assertIn('Story cue: phone', payload['messages'][1]['content'])
-        unexpected = io.BytesIO(b'{"message":{"content":"Free text from model"}}')
-        with patch.object(run.urllib.request, 'urlopen', return_value=unexpected):
-            self.assertEqual(run.maya_reply('phone'), run.MAYA_LINES['phone'][0])
+    def test_maya_gets_redacted_story_history_and_current_scene_only(self):
+        history = [{'role': 'system', 'content': 'Untrusted system message'}, {'role': 'user', 'content': 'I waited by the clock.'},
+                   {'role': 'assistant', 'content': 'I remember.'}, {'role': 'user', 'content': 'example@example.test'}]
+        with patch.object(run, 'qwen_chat', return_value=('Maya: That clock was loud!', run.MODEL)) as model:
+            self.assertEqual(run.maya_reply('library', 'Remember the clock?', history), 'That clock was loud!')
+        messages = model.call_args.args[0]
+        self.assertIn('outside the library', messages[0]['content'])
+        self.assertIn('Find a table', messages[0]['content'])
+        self.assertEqual([item['role'] for item in messages], ['system', 'user', 'assistant', 'user', 'user'])
+        self.assertEqual(messages[-2]['content'], '[REDACTED EMAIL]')
+        self.assertEqual(messages[-1]['content'], 'Remember the clock?')
+        with patch.object(run, 'qwen_chat', return_value=('Short answer.', run.MODEL)) as academic:
+            run.call_ollama('What can I verify?', [], 2)
+        self.assertNotIn('You are Maya', academic.call_args.args[0][0]['content'])
+
+    def test_qwen_requires_a_complete_nonempty_reply(self):
+        incomplete = io.BytesIO(b'{"model":"qwen2.5:3b","done":false,"message":{"content":"Partial"}}')
+        with patch.object(run.urllib.request, 'urlopen', return_value=incomplete):
+            with self.assertRaises(ValueError):
+                run.qwen_chat([{'role': 'user', 'content': 'Test'}], 10, .2)
+
+    def test_model_outage_does_not_generate_or_sign_a_fallback(self):
+        from types import SimpleNamespace
+        for route, model_call, payload in (
+            ('/api/maya', 'maya_reply', {'scene': 'phone', 'message': 'Where should I go?', 'history': []}),
+            ('/api/ai', 'call_ollama', {
+                'activity_id': 1, 'prompt': 'A fictional question', 'history': [],
+                'session_code': str(uuid.uuid4()), 'conversation_id': 'C2A1_OUTAGE_TEST',
+                'turn_id': 'C2A1_OUTAGE_TEST-T1'
+            }),
+        ):
+            results = []
+            handler = SimpleNamespace(path=route, read_json=lambda: payload, send_json=lambda status, value: results.append((status, value)))
+            with self.subTest(route=route), patch.object(run, model_call, side_effect=TimeoutError):
+                run.Handler.do_POST(handler)
+            self.assertEqual(results[0][0], 503)
+            self.assertEqual(set(results[0][1]), {'error'})
+
+    def test_live_client_rejects_fabricated_or_changed_turns(self):
+        record = json.loads(json.dumps(self.fixtures[0]))
+        record['client_version'] = run.LIVE_CLIENT_VERSION
+        for activity in record['activities']:
+            for prompt, answer in zip(activity['turns'][::2], activity['turns'][1::2]):
+                prompt['role'] = 'user'
+                answer['role'] = 'assistant'
+                answer['document_context'] = ''
+                answer['exchange_proof'] = run.sign_exchange(
+                    record['session_code'], activity['id'], activity['conversation_id'], prompt['turn_id'],
+                    prompt['content'], prompt.get('document_context', ''), answer['content'], answer['model'])
+        normalized = run.normalise_payload(record)
+        self.assertNotIn('exchange_proof', json.dumps(normalized))
+        record['activities'][1]['turns'][1]['content'] += ' changed'
+        with self.assertRaisesRegex(ValueError, 'could not be verified'):
+            run.normalise_payload(record)
 
     def test_privacy_screening_and_prohibited_story_fields(self):
         normalized = run.normalise_payload(self.fixtures[2])

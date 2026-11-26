@@ -25,11 +25,12 @@ REFLECTION_QUESTIONS = [
 CODING_VERSION = 'component2-provisional-v1'
 OBSERVATION_METHOD = 'saved_event_and_5_word_phrase_overlap_v1'
 GUIDED_CLIENT_VERSION = 'story-client-v3'
+LIVE_CLIENT_VERSION = 'story-client-v4'
 
 
 def requires_ai_exchange(activity_id, client_version=None):
     """Keep the previous demo's Activity 2 rules when interpreting old records."""
-    return int(activity_id) == 1 or client_version == GUIDED_CLIENT_VERSION
+    return int(activity_id) == 1 or client_version in (GUIDED_CLIENT_VERSION, LIVE_CLIENT_VERSION)
 
 
 def utc_now():

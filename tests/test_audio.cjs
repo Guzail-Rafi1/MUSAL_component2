@@ -179,17 +179,34 @@ test('fixed scenarios and required reflections remain exact', () => {
 
 test('the laptop has four independent tabs and no study scoring', () => {
   for (const tab of ['brief', 'document', 'chat', 'resources']) assert.ok(appSource.includes(`id="panel-${tab}"`));
-  assert.match(sceneSource, /research: 'independent_work', tab: 'document'/);
-  assert.match(appSource, /requires one AI prompt and reply before reflection/);
+  assert.doesNotMatch(sceneSource, /research: 'independent_work'|research: 'ai_assistance'/);
+  assert.match(appSource, /one live exchange in AI chat/);
+  assert.match(appSource, /const workspaceObserver = createWorkspaceObserver\(\)/);
   assert.match(appSource, /story.replaceChildren\(root\)/);
   assert.doesNotMatch(appSource, /ethical score|misconduct probability|localStorage|sessionStorage/i);
 });
 
+test('workspace observation has no effect without an explicitly supplied sink', () => {
+  const source = fs.readFileSync(path.join(root, 'static', 'workspace-tools.js'), 'utf8');
+  let currentTime = 0;
+  const createObserver = vm.runInNewContext(source + '\ncreateWorkspaceObserver', {performance: {now: () => currentTime}});
+  const observer = createObserver();
+  observer.panels(1, ['chat']);
+  observer.hint();
+  observer.end();
+  const events = [];
+  const reviewed = createObserver((event) => events.push(event));
+  reviewed.panels(1, ['document']);
+  reviewed.hint();
+  currentTime = 200;
+  reviewed.end();
+  assert.equal(events.length, 3);
+  assert.equal(events[2].elapsed_ms, 200);
+  assert.doesNotMatch(source, /fetch\(|localStorage|sessionStorage/);
+});
+
 test('Activity 2 shows the unverified AI assignment and captures decision plus acknowledgement', () => {
   assert.match(sceneSource, /The claim and reference have not been independently checked/);
-  for (const label of ['Ask AI questions', 'Check the information', 'Edit the answer', 'Consider using it']) {
-    assert.ok(sceneSource.includes(`choice('${label}'`), label);
-  }
   assert.match(appSource, /id="disclosureResponse2"/);
   assert.match(appSource, /activity\.reflections\[2\] = disclosure.value/);
   assert.match(appSource, /This prefills Reflection 3/);

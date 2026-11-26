@@ -44,7 +44,7 @@ Rule-based suggestions describe observable text or sequence only. Reliance, comp
 
 ## Normalized AI-use observation
 
-Migration `003_ai_use_observations.sql` adds an analysis-ready observation to each activity. It records whether AI use is configured as required or optional, whether a non-empty student prompt was actually saved, prompt/response/follow-up counts, real or scripted response source, the initial option, every selected option in sequence, and the exact self-report from Reflection Question 2. For `story-client-v3`, both activities use `ai_use_required=1`. Earlier demo records retain their Activity 2 optional-chat interpretation and use `not_required_not_used` when no exchange occurred.
+Migration `003_ai_use_observations.sql` adds an analysis-ready observation to each activity. It records whether AI use is configured as required or optional, whether a non-empty student prompt was actually saved, prompt/response/follow-up counts, real or scripted response source, any recorded initial option, and the exact self-report from Reflection Question 2. Both activities use `ai_use_required=1` for `story-client-v3` and `story-client-v4`. The live v4 client has no initial-choice cards and requires a server-verified exchange in each activity. Earlier demo records retain their original optional-use interpretation. Proofs used to verify the submitted exchanges stay outside the stored or exported record.
 
 The final status is event-based. A participant who selected `independent_work` but later sent a saved prompt is classified as `chatbot_used` with route `initial_independent_then_chatbot`. The initial option remains unchanged in `03_Decisions`; the normalized route does not overwrite raw data.
 
