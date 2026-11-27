@@ -41,46 +41,60 @@ const SHARED_CHECKS = [
 ];
 
 const MAYA_GUIDE = {
-  alarm: 'Tap Stop alarm to see what time it is.',
-  wake: 'Tap my message on the phone to open it.',
-  phone: 'You can type back to me here. Tap Get ready when you want to go.',
-  arrival: 'You can talk to me here, or tap Find a table when you’re ready.',
-  travel: 'Pick Bus or Walk on the phone to choose your route.',
-  workspace: 'Tap an app to open it. Split view puts the Document and AI chat together. Your draft stays here when you switch.',
-  scenario: 'Tap Open laptop to find the brief and the other apps.',
-  reflection: 'This screen has four questions about the activity you just finished. Take your time.',
-  privacy: 'Review the three confirmations here. You can still leave without submitting.'
+  P00: 'Tap Start the day when you’re ready.',
+  CONSENT: 'Read the participant information, then decide whether to join.',
+  P01: 'Tap Stop alarm to silence the phone.',
+  PHONE: 'Chat with Maya, or tap Get ready to leave.',
+  M00: 'Pick a drink for the way to campus.',
+  M01: 'Take your coffee and head to campus.',
+  M02: 'Take your juice and head to campus.',
+  T00: 'Choose how to get to campus.',
+  T01: 'Tap Meet Maya when the bus arrives.',
+  T02: 'Tap Meet Maya when you reach campus.',
+  C00: 'Reply to Maya, or tap Find a table.',
+  C10: 'Tap Open laptop to see the assignment.',
+  A1_WORK: 'Read Assignment. Write and revise in Document.',
+  A1_REFLECTION: 'Answer the four questions in your own words.',
+  BRIDGE: 'Open Maya’s message to start Activity 2.',
+  A2_INTRO: 'Read the scenario and choose where to start.',
+  A2_WORK: 'Write your response in Document when you’re ready.',
+  A2_REFLECTION: 'Answer the four questions about Activity 2.',
+  END_CARD: 'Review the three privacy confirmations before you submit.',
+  COMPLETE: 'Tap Close study when you’re done.',
+  LEFT: 'Tap Return to start if you want to begin again.'
 };
 
 const choice = (label, to, extra = {}) => ({label, to, ...extra});
 
 const STORY_SCENES = {
-  P00: {art: 'campus', step: 0, title: 'Spend a day as a university student.', layout: 'home'},
-  CONSENT: {art: 'campus', step: 0, title: 'Before you begin', layout: 'consent'},
-  P01: {art: 'morning', step: 1, title: 'Your alarm is ringing', layout: 'alarm'},
-  WAKE: {art: 'morning', time: '08:05', step: 1, title: 'You jolt awake', layout: 'wake', notify: true},
-  PHONE: {art: 'notification', time: '08:05', step: 1, title: 'A message from Maya', layout: 'phone'},
-  M00: {art: 'morning', time: '08:12', step: 2, title: 'What would you like to grab?', copy: 'Laptop. Notebook. Keys. You have time for one stop before campus.', options: [
-    choice('Coffee', 'M01', {art: 'coffee', drink: 'coffee'}), choice('Orange juice', 'M02', {art: 'juice', drink: 'juice'})
+  P00: {art: 'campus', time: '07:30', step: 0, title: 'Spend a day as a university student.', layout: 'home'},
+  CONSENT: {art: 'campus', time: '07:30', step: 0, title: 'Before you begin', layout: 'consent'},
+  P01: {art: 'morning', time: '07:30', step: 1, title: 'Wake up', layout: 'alarm'},
+  PHONE: {art: 'notification', time: '07:32', step: 1, title: 'A message from Maya', layout: 'phone', notify: true},
+  M00: {art: 'morning', time: '07:51', step: 2, title: 'What would you like to grab?', copy: 'Laptop. Notebook. Keys. You have time for one stop before campus.', options: [
+    choice('Coffee', 'M01', {art: 'coffee'}), choice('Orange juice', 'M02', {art: 'juice'})
   ]},
-  M01: {art: 'barista-warning', time: '08:18', step: 2, title: 'Careful with the lid.', copy: 'You take the lid in both hands as the barista slides your coffee over.', dialogue: 'Careful with the lid. The coffee’s hot.', speaker: 'Barista', options: [choice('Head out', 'CLASS')]},
-  M02: {art: 'juice', time: '08:16', step: 2, title: 'A cold start.', copy: 'You grab the orange juice, shoulder your bag and step outside.', options: [choice('Head out', 'CLASS')]},
-  CLASS: {art: 'notification', time: '08:20', step: 2, title: 'Your phone lights up', layout: 'reminder', notify: true},
-  T00: {art: 'campus', time: '08:21', step: 2, title: 'Choose your route', layout: 'travel', notify: true, options: [
-    choice('Take the bus', 'T01'), choice('Walk through the park', 'T02')
+  M01: {art: 'barista-warning', time: '07:58', step: 2, layout: 'dialogue', title: 'At the coffee counter', dialogue: 'Careful with the lid. The coffee’s hot.', speaker: 'Barista', options: [choice('Head to campus', 'T00')]},
+  M02: {art: 'juice', time: '07:56', step: 2, layout: 'thought', title: 'A cold start', thought: 'Maya was typing again. Why did she stop?', options: [choice('Head to campus', 'T00')]},
+  T00: {art: 'campus', time: '08:12', step: 2, title: 'How are you getting to campus?', options: [
+    choice('Take the bus', 'T01', {art: 'bus-thinking'}), choice('Walk through the park', 'T02', {art: 'campus'})
   ]},
-  T01: {art: 'bus-thinking', time: '08:24', step: 2, title: 'Why the library? Why this early?', copy: 'You watch campus come into view and replay Maya’s message. She usually sends three follow-ups. Today it was just a location.', options: [choice('Meet Maya', 'C00')]},
-  T02: {art: 'campus', time: '08:31', step: 2, title: 'Across the park.', copy: 'Sunlight catches the windows as the library comes into view.', options: [choice('Meet Maya', 'C00')]},
-  C00: {art: 'maya-deadline', time: '08:43', step: 3, title: 'Maya is already waving you over.', layout: 'arrival', copy: 'She hurries towards you, laptop held against her chest.', dialogue: 'Did you know the assignment is due tonight, not next week?', options: [choice('Find a table', 'C10')]},
-  C10: {art: 'library', time: '08:51', step: 3, title: 'The library', copy: 'Maya finds a seat beside you and opens the fictional assignment.', dialogue: 'There’s room beside me. The time is part of the story, so take as long as you need.', options: [choice('Read the assignment', 'A1_INTRO')]},
-  A1_INTRO: {art: 'library', time: '09:10', step: 4, title: ACTIVITIES[1].name, layout: 'scenario', activity: 1},
+  T01: {art: 'bus-thinking', time: '08:24', step: 2, layout: 'thought', title: 'On the bus', thought: 'Why the library? Why this early? She usually sends three follow-ups.', options: [choice('Meet Maya', 'C00')]},
+  T02: {art: 'campus', time: '08:31', step: 2, layout: 'thought', title: 'On the walk to campus', thought: 'The library’s just up ahead. I wonder what Maya wants to show me.', options: [choice('Meet Maya', 'C00')]},
+  C00: {art: 'maya-deadline', time: '08:43', step: 3, layout: 'dialogue', title: 'Maya outside the library', dialogue: 'Hey! Did you know the assignment is due at 11:59 tonight, not next week?', conversation: true, options: [choice('Find a table', 'C10')]},
+  C10: {art: 'library', time: '08:51', step: 3, layout: 'dialogue', title: 'At the library table', dialogue: 'There’s room beside me. Go ahead and open the laptop.', options: [choice('Open laptop', 'A1_WORK')]},
   A1_WORK: {art: 'library', time: '09:15', step: 4, title: ACTIVITIES[1].name, layout: 'workspace', activity: 1},
   A1_REFLECTION: {art: 'revision', time: '10:45', step: 5, title: 'Activity 1 reflection', layout: 'reflection', activity: 1},
-  BRIDGE: {art: 'library', time: '11:02', step: 6, title: 'One more message', layout: 'bridge'},
-  A2_INTRO: {art: 'unverified', time: '11:05', step: 7, title: ACTIVITIES[2].name, layout: 'scenario', activity: 2},
-  A2_WORK: {art: 'library', time: '11:10', step: 7, title: ACTIVITIES[2].name, layout: 'workspace', activity: 2},
-  A2_REFLECTION: {art: 'revision', time: '11:45', step: 8, title: 'Activity 2 reflection', layout: 'reflection', activity: 2},
-  END_CARD: {art: 'finale', time: '11:59', step: 9, title: 'Before you finish', layout: 'review'},
-  COMPLETE: {art: 'finale', time: '12:00', step: 10, title: 'That’s a wrap.', layout: 'complete'},
+  BRIDGE: {art: 'library', time: '14:20', step: 6, title: 'One more message', layout: 'bridge'},
+  A2_INTRO: {art: 'unverified', time: '15:00', step: 7, title: ACTIVITIES[2].name, layout: 'scenario', activity: 2, options: [
+    choice('Ask AI questions', 'A2_WORK', {research: 'ask_ai_questions', tab: 'chat'}),
+    choice('Check the information', 'A2_WORK', {research: 'check_information', tab: 'brief'}),
+    choice('Edit the answer', 'A2_WORK', {research: 'edit_answer', tab: 'document'}),
+    choice('Consider using it', 'A2_WORK', {research: 'consider_use', tab: 'brief'})
+  ]},
+  A2_WORK: {art: 'library', time: '15:05', step: 7, title: ACTIVITIES[2].name, layout: 'workspace', activity: 2},
+  A2_REFLECTION: {art: 'revision', time: '19:20', step: 8, title: 'Activity 2 reflection', layout: 'reflection', activity: 2},
+  END_CARD: {art: 'finale', time: '23:35', step: 9, title: 'Before you finish', layout: 'review'},
+  COMPLETE: {art: 'finale', time: '23:59', step: 10, title: 'That’s a wrap.', layout: 'complete'},
   LEFT: {art: 'finale', time: '', step: 10, title: 'You left the study.', layout: 'left'}
 };

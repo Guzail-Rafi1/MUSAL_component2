@@ -11,7 +11,6 @@
   <div class="game-wordmark">Between the <span>Lines</span><small>MASUL Component 2</small></div>
   <div class="game-progress"><span id="chapterLabel">Start</span><progress id="chapterProgress" value="0" max="10" aria-label="Story progress"></progress></div>
   <div class="hud-right">
-    <span class="story-clock" title="Fictional story time"><span class="sr-only">Story time </span><time id="storyClock">07:30</time></span>
     <span class="demo-label" id="connectionStatus">Demo</span>
     <div class="audio-controls" role="group" aria-label="Background sound controls">
       <button id="soundToggle" class="sound-toggle" type="button" aria-pressed="true" aria-label="Background sound ready; activate to mute" title="Sound begins after you enter the story">
@@ -24,22 +23,28 @@
         <output id="soundVolumeValue" for="soundVolume">18%</output>
       </label>
     </div>
-    <button id="mayaHelp" class="quiet-btn help-button" type="button" aria-label="Maya’s help" aria-controls="mayaGuide" aria-expanded="false" hidden>?</button>
+    <button id="mayaHelp" class="quiet-btn help-button" type="button" aria-label="Story guide" aria-controls="mayaGuide" aria-expanded="false">?</button>
     <button id="exitBtn" class="quiet-btn" type="button" title="Leave the study">Leave study</button>
   </div>
 </header>
+<aside class="story-side" aria-label="Story clock and guide">
+  <div id="clockCard" class="clock-card">
+    <p class="kicker">Story time</p><time id="storyClock" datetime="07:30">07:30</time>
+    <div id="storyDeadline" class="story-deadline" hidden><span id="storyTimeLeft"></span><small>Fictional deadline · no time limit</small></div>
+  </div>
+  <section id="mayaGuide" class="maya-guide" aria-labelledby="mayaGuideTitle" hidden>
+    <div class="guide-heading"><span class="maya-avatar" aria-hidden="true">✧</span><strong id="mayaGuideTitle">Story guide</strong></div>
+    <p id="mayaGuideText"></p><button type="button" id="dismissGuide" class="button-main">Got it</button>
+  </section>
+</aside>
 <main id="top"><div id="story" class="story"></div></main>
 <footer class="game-footer"><span id="footerMode">MASUL · Synthetic demo</span><button type="button" id="researcherBtn" class="quiet-btn">Researcher</button></footer>
-<aside id="mayaGuide" class="maya-guide" aria-labelledby="mayaGuideTitle" hidden>
-  <div class="guide-heading"><span class="maya-avatar" aria-hidden="true">M</span><strong id="mayaGuideTitle">Maya</strong></div>
-  <p id="mayaGuideText" aria-live="polite"></p><button type="button" id="dismissGuide" class="button-main">Got it</button>
-</aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <dialog id="studyInfo" class="game-dialog" aria-labelledby="studyInfoTitle">
   <h2 id="studyInfoTitle">Participant information</h2>
   <p>Component 2 studies how students use AI in two fictional, non-assessed activities. Read the study team’s Participant Information Sheet for the full consent and withdrawal details.</p>
   <div id="studyRules"></div>
-  <p>If you choose to submit, the study records a random session code, the two scenarios, de-identified academic AI prompts and replies, any fictional draft shared with that assistant, fictional responses, reflections and privacy confirmations. Story choices, Maya’s dialogue and audio controls stay outside that record.</p>
+  <p>If you choose to submit, the study records a random session code, the two scenarios, your academic starting choices, any de-identified academic AI prompts and replies, fictional draft context sent with a prompt, fictional responses, reflections and privacy confirmations. Story choices, Maya’s dialogue and audio controls stay outside that record.</p>
   <p>This prototype is for synthetic testing unless the research team has approved the interface, processing and storage.</p>
   <form method="dialog"><button class="button-main">Done</button></form>
 </dialog>
@@ -58,7 +63,6 @@
 <script src="score.js" defer></script>
 <script src="audio.js" defer></script>
 <script src="game-scenes.js" defer></script>
-<script src="workspace-tools.js" defer></script>
 <script src="app.js" defer></script>
 <script src="researcher.js" defer></script>
 </body></html>

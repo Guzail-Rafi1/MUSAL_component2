@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
 from research_analysis import analyze_pending
 from research_export import build_workbook
-from research_store import GUIDED_CLIENT_VERSION, LIVE_CLIENT_VERSION, ResearchStore, requires_ai_exchange
+from research_store import GUIDED_CLIENT_VERSION, LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, ResearchStore, requires_ai_exchange
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / 'static'
@@ -72,16 +72,17 @@ ACTIVITY_CONTEXTS = {
 }
 
 MAYA_SCENES = {
-    'phone': ('It is 8:05 AM. The student just stopped their alarm. You texted them to meet you outside the campus library. '
+    'phone': ('It is 7:32 AM. The student just stopped their alarm. You texted them to meet you outside the campus library. '
               'If they ask why, say you want to show them something in person. What they will learn at the library is a later reveal. '
               'If they are lost, point to the “Get ready” button. After getting ready they can choose a drink and a route to campus.'),
-    'library': ('You and the student are outside the library. You just told them the fictional assignment is due tonight. '
+    'library': ('You and the student are outside the library. You just told them the fictional assignment is due tonight at 11:59 PM. '
                 'The fictional clock is part of the story and never locks a screen. You will find a table inside. '
                 'If they are lost, point to “Find a table”, then they can open the laptop. Do not mention the second activity.'),
 }
 SESSION_CODE = re.compile(r'[0-9a-f]{8}-[0-9a-f-]{20,50}')
 CONVERSATION_CODE = re.compile(r'[A-Za-z0-9_-]{12,120}')
-CLIENTS_WITH_BOTH_EXCHANGES = (GUIDED_CLIENT_VERSION, LIVE_CLIENT_VERSION)
+LIVE_CLIENTS = (REQUIRED_LIVE_CLIENT_VERSION, LIVE_CLIENT_VERSION)
+COMPLETED_STUDY_CLIENTS = (GUIDED_CLIENT_VERSION, *LIVE_CLIENTS)
 
 
 def redact_text(value, limit=8000):
@@ -155,9 +156,10 @@ def normalise_payload(body):
         'protocol_version': str(body.get('protocol_version') or PROTOCOL_VERSION)[:100],
         'client_version': str(body.get('client_version') or 'story-client-v2')[:100], 'activities': []
     }
-    guided = output['client_version'] in CLIENTS_WITH_BOTH_EXCHANGES
-    live = output['client_version'] == LIVE_CLIENT_VERSION
-    if guided and len(activities) != 2:
+    client_version = output['client_version']
+    complete_study = client_version in COMPLETED_STUDY_CLIENTS
+    live = client_version in LIVE_CLIENTS
+    if complete_study and len(activities) != 2:
         raise ValueError('Complete both activities before submitting.')
     conversation_ids = set()
     for expected, activity in enumerate(activities, 1):
@@ -230,13 +232,14 @@ def normalise_payload(body):
             clean_activity['reflections'].append({'answer': answer, 'redaction_count': int(reflection.get('redaction_count') or 0) + count})
         if APPROVED and any(turn['simulated'] for turn in clean_activity['turns']):
             raise ValueError('Scripted AI output cannot enter approved research storage.')
-        if guided and clean_activity['completion_status'] != 'complete':
+        if complete_study and clean_activity['completion_status'] != 'complete':
             raise ValueError('Complete both activities before submitting.')
-        if live:
+        ai_required = requires_ai_exchange(aid, client_version, approved=APPROVED)
+        if live and (ai_required or clean_activity['turns']):
             verify_exchanges(output['session_code'], clean_activity, proofs)
         if clean_activity['completion_status'] == 'complete':
-            if not live and (APPROVED or requires_ai_exchange(aid, output['client_version'])):
-                strict_pair = guided
+            if not live and ai_required:
+                strict_pair = complete_study
                 prompt_ids = set()
                 exchange = False
                 for turn in clean_activity['turns']:
@@ -332,6 +335,22 @@ def maya_reply(scene, message, history):
     return re.sub(r'^Maya:\s*', '', answer, flags=re.I)
 
 
+def model_connection():
+    """Report connection state without returning the private model URL."""
+    try:
+        with urllib.request.urlopen(OLLAMA + '/api/tags', timeout=.8) as response:
+            models = json.load(response)['models']
+        return 'ready' if any(item.get('name') == MODEL for item in models) else 'model_missing'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        try:
+            host = urlsplit(OLLAMA).hostname
+        except ValueError:
+            return 'unreachable'
+        if os.environ.get('RENDER', '').lower() == 'true' and host in ('localhost', '127.0.0.1', '::1'):
+            return 'render_loopback'
+        return 'unreachable'
+
+
 def authorised(headers):
     if not ADMIN_KEY:
         return not APPROVED
@@ -388,13 +407,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         if parsed.path == '/api/status':
-            online = False
-            try:
-                with urllib.request.urlopen(OLLAMA + '/api/tags', timeout=.8) as response:
-                    online = any(item.get('name') == MODEL for item in json.load(response).get('models', []))
-            except Exception:
-                pass
-            return self.send_json(200, {'demo': not APPROVED, 'synthetic_only': not APPROVED, 'model': MODEL, 'model_server_online': online,
+            connection = model_connection()
+            return self.send_json(200, {'demo': not APPROVED, 'synthetic_only': not APPROVED, 'model': MODEL,
+                                        'model_server_online': connection == 'ready', 'model_connection': connection,
                                         'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': APPROVED,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):
@@ -460,8 +475,8 @@ class Handler(SimpleHTTPRequestHandler):
                                         'response_redaction_count': answer_count, 'model': model, 'simulated': False,
                                         'exchange_proof': proof})
         if route == '/api/submit':
-            if body.get('client_version') != LIVE_CLIENT_VERSION:
-                return self.send_json(400, {'error': 'Refresh and begin the current study so both AI exchanges can be verified.'})
+            if body.get('client_version') not in LIVE_CLIENTS:
+                return self.send_json(400, {'error': 'Refresh and begin the current study before submitting.'})
             try:
                 payload = normalise_payload(body)
                 result = STORE.submit(payload, analysis_enabled=ANALYSIS_ENABLED)

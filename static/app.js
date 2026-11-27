@@ -9,7 +9,8 @@ const image = (name) => `assets/${name}.webp`;
 const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*(?:id|number)|sid)\s*[:#-]?\s*[a-z0-9-]{5,})|(?:(?:\+?\d[\s().-]*){10,})|(?:https?:\/\/|www\.)/i;
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
 const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'New message', 'Activity 2', 'Reflection 2', 'Privacy check', 'Finished'];
-const CLIENT_VERSION = 'story-client-v4';
+const CLIENT_VERSION = 'story-client-v5';
+const STORY_DUE_MINUTE = 23 * 60 + 59;
 
 function randomId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -24,15 +25,14 @@ function newActivity(id) {
   return {
     id, scenario: ACTIVITIES[id].scenario, tool: 'Qwen via Ollama',
     conversation_id: `C2A${id}_${randomId().replaceAll('-', '')}`,
-    completion_status: 'incomplete', turns: [], task_response: '', draftMarkup: '',
-    reflections: ['', '', '', ''], selfcheck: false, tab: 'brief', split: false, ratio: 50, expanded: false
+    completion_status: 'incomplete', decisions: [], turns: [], task_response: '',
+    reflections: ['', '', '', ''], selfcheck: false, tab: 'brief'
   };
 }
 
 const state = {
   sessionCode: randomId(), consent: false, activities: [newActivity(1), newActivity(2)],
-  status: {demo: true, model_server_online: false}, submitted: false, submitting: false,
-  maya: [], drink: null
+  status: {demo: true, model_server_online: false}, submitted: false, submitting: false, notices: new Set(), maya: []
 };
 let current = null;
 let screenScope = null;
@@ -45,8 +45,6 @@ const check = (id, label, checked = false) => `<label class="study-check"><input
 const eligibilityLabel = () => state.status.synthetic_only
   ? 'I confirm I am 18 or older and a higher-education student, or I am testing the demo using fictional data only.'
   : 'I confirm I am 18 or older and a higher-education student.';
-// A reviewed sink can be supplied after approval. The participant build records no UI events.
-const workspaceObserver = createWorkspaceObserver();
 
 function announce(message) {
   const toast = $('#toast');
@@ -54,6 +52,25 @@ function announce(message) {
   toast.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('show'), 4200);
+}
+
+function storyMinutes(time) {
+  const [hours, minutes] = time.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+function reflectStoryClock(minutes, showDeadline) {
+  const clock = $('#storyClock');
+  const card = $('#clockCard');
+  card.hidden = !Number.isFinite(minutes);
+  $('#storyDeadline').hidden = !showDeadline || card.hidden;
+  if (card.hidden) return;
+  const time = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  clock.textContent = clock.dateTime = time;
+  if (showDeadline) {
+    const left = Math.max(0, STORY_DUE_MINUTE - minutes);
+    $('#storyTimeLeft').textContent = `${Math.floor(left / 60)}h ${left % 60}m until 23:59`;
+  }
 }
 
 function choices(scene) {
@@ -73,21 +90,12 @@ function protocolCard(id) {
 }
 
 function phoneMarkup(scene) {
-  const status = `<div class="phone-system" aria-hidden="true"><span>${scene.layout === 'phone' ? scene.time : ''}</span><i></i><span>▮▮▮ ▰</span></div>`;
+  const status = `<div class="phone-system" aria-hidden="true"><span>${scene.time}</span><i></i><span>▮▮▮ ▰</span></div>`;
   if (scene.layout === 'alarm') return `<div class="game-phone alarm-phone">${status}
-    <div class="alarm-body"><span aria-hidden="true">◴</span><p>Alarm ringing</p></div>
+    <div class="alarm-body"><span aria-hidden="true">◴</span><time>${scene.time}</time><p>Alarm ringing</p></div>
     ${button('Stop alarm', 'stopAlarm')}</div>`;
-  if (['wake', 'reminder', 'travel'].includes(scene.layout)) {
-    const notice = scene.layout === 'wake'
-      ? '<button id="openMayaMessage" type="button" class="phone-notification interactive-object">' + avatar() +
-        '<span><strong>Maya · now</strong><span>Meet me at the library when you get to university.</span><small>Open message</small></span></button>'
-      : scene.layout === 'reminder'
-        ? '<div class="phone-notification"><span class="maya-avatar" aria-hidden="true">◷</span><div><strong>Class reminder</strong><p>Class is later this morning. You have time to stop by the library.</p></div></div>' + button('Choose my route', 'openTransport')
-        : '<div class="phone-notification"><span class="maya-avatar" aria-hidden="true">⌖</span><div><strong>Campus commute</strong><p>How are you getting to university?</p></div></div>' + choices(scene);
-    return `<div class="game-phone lock-phone">${status}<time>${scene.time}</time><p>Tuesday · Campus day</p>${notice}</div>`;
-  }
   if (scene.layout === 'bridge') return `<div class="game-phone lock-phone">${status}
-    <time>${scene.time}</time><p>Campus · Later that morning</p>
+    <time>${scene.time}</time><p>Campus · Later that day</p>
     <div class="phone-notification">${avatar()}<div><strong>Maya</strong><p>There’s one more scenario I want you to see.</p></div></div>
     ${button('Open Activity 2', 'openActivity2')}</div>`;
   return `<div class="game-phone message-phone">${status}
@@ -97,10 +105,9 @@ function phoneMarkup(scene) {
 }
 
 function mayaChatMarkup(scene) {
-  const introduction = scene === 'phone' ? '<p class="message-bubble received">Hey! Meet me at the library when you get to university.</p>' : '';
+  const introduction = scene === 'phone' ? '<p class="message-bubble received">Hey! Meet me outside the library when you get to university. I need to tell you something.</p>' : '';
   return `<div class="maya-chat">
-    <div id="mayaThread" class="message-thread" role="log" aria-label="Fictional conversation with Maya">${introduction}
-      ${state.maya.filter((message) => message.scene === scene).map(mayaBubble).join('')}</div>
+    <div id="mayaThread" class="message-thread" role="log" aria-label="Fictional conversation with Maya">${introduction}${state.maya.filter((message) => message.scene === scene).map(mayaBubble).join('')}</div>
     <form id="mayaForm" class="maya-compose">
       <label class="sr-only" for="mayaMessage">Message to Maya</label>
       <textarea id="mayaMessage" rows="1" maxlength="700" placeholder="Message Maya…"></textarea>
@@ -113,6 +120,14 @@ function mayaChatMarkup(scene) {
 
 function mayaBubble(message) {
   return `<p class="message-bubble ${message.role === 'user' ? 'sent' : 'received'}">${html(message.content)}</p>`;
+}
+
+function dialogueMarkup(scene) {
+  const speaker = scene.speaker || 'Maya';
+  const speech = `<blockquote class="character-bubble speech-bubble"><div><small>${html(speaker)}</small><p>${html(scene.dialogue)}</p></div></blockquote>`;
+  return `<div class="scene-dialogue">${speech}
+    ${scene.conversation ? `<div class="library-conversation">${mayaChatMarkup('library')}</div>` : ''}
+    ${choices(scene)}</div>`;
 }
 
 function renderBody(scene) {
@@ -128,20 +143,17 @@ function renderBody(scene) {
         ${check('consent', 'I have read the participant information, understand participation is voluntary and non-assessed, and consent to the Component 2 activities and submission of the de-identified interaction records.')}
         <div class="action-row">${button('Enter the story', 'startStory')}${button('Back', 'backHome', 'button-secondary')}</div>`;
     case 'alarm':
-    case 'wake':
     case 'phone':
-    case 'reminder':
-    case 'travel':
     case 'bridge':
       return phoneMarkup(scene);
-    case 'arrival':
-      return `<blockquote class="character-bubble">${avatar()}<div><small>Maya</small><p>${html(scene.dialogue)}</p></div></blockquote>
-        ${choices(scene)}<details class="library-conversation"><summary>Talk with Maya</summary>${mayaChatMarkup('library')}</details>`;
+    case 'dialogue':
+      return dialogueMarkup(scene);
+    case 'thought':
+      return `<blockquote class="thought-bubble"><small>Your thoughts</small><p>${html(scene.thought)}</p></blockquote>${choices(scene)}`;
     case 'scenario':
       return `<p class="assignment-lead">${html(ACTIVITIES[scene.activity].brief)}</p>
-        <button type="button" id="openLaptop" class="laptop-launch interactive-object">
-          <span class="launch-display"><img src="${image('ai-assistant')}" alt=""></span><span>Open laptop</span>
-        </button>`;
+        ${scene.activity === 2 ? FICTIONAL_ANSWER : ''}${protocolCard(scene.activity)}
+        <p class="small-note">Choose where you want to start. You can switch tools at any time.${state.status.approved_storage_enabled ? ' Both activities include a live AI exchange.' : ' AI chat is optional in this demo.'}</p>${choices(scene)}`;
     case 'workspace':
       return workspaceMarkup(scene.activity);
     case 'reflection':
@@ -156,15 +168,24 @@ function renderBody(scene) {
     case 'left':
       return `<p class="lead">${state.submitted ? 'Your submission is complete.' : 'Your draft was discarded. Nothing was submitted.'}</p>${button('Return to start', 'restartStory')}`;
     default:
-      return `${scene.copy ? `<p class="lead">${html(scene.copy)}</p>` : ''}
-        ${scene.dialogue ? `<blockquote class="character-bubble">${scene.speaker ? '' : avatar()}<div><small>${scene.speaker || 'Maya'}</small><p>${html(scene.dialogue)}</p></div></blockquote>` : ''}
-        ${scene.reply ? `<p class="player-bubble"><small>You</small>${html(scene.reply)}</p>` : ''}${choices(scene)}`;
+      return `${scene.copy ? `<p class="lead">${html(scene.copy)}</p>` : ''}${choices(scene)}`;
   }
 }
 
+function recordChoice(scene, option) {
+  if (!option.research) return;
+  const activity = state.activities[scene.activity - 1];
+  activity.tab = option.tab;
+  activity.decisions.push({
+    decision_id: `${activity.conversation_id}-D${activity.decisions.length + 1}`, decision_type: 'initial_approach',
+    scenario_context: 'How the participant initially approached the fictional AI-generated answer.',
+    options_presented: scene.options.map((item) => ({id: item.research, label: item.label})),
+    selected_option_id: option.research, selected_option_label: option.label, observed_action: 'selected_option', self_reported: false
+  });
+}
+
 function mountScene(id, {focus = true} = {}) {
-  const entry = STORY_SCENES[id];
-  const scene = id === 'T01' && state.drink === 'juice' ? {...entry, art: 'notification'} : entry;
+  const scene = STORY_SCENES[id];
   screenScope?.abort();
   screenScope = new AbortController();
   clearTimeout(toastTimer);
@@ -179,15 +200,15 @@ function mountScene(id, {focus = true} = {}) {
   root.innerHTML = `<img class="scene-art" src="${image(scene.art)}" alt="" fetchpriority="high">
     <div class="screen-content"><div class="scene-panel">
       <p class="kicker scene-chapter">${scene.activity ? `Activity ${scene.activity} of 2` : id === 'P00' ? 'Interactive research experience' : html(PROGRESS[scene.step])}</p>
-      <h1 id="sceneTitle" tabindex="-1">${html(scene.title)}</h1>
+      <h1 id="sceneTitle" tabindex="-1"${['dialogue', 'thought'].includes(scene.layout) ? ' class="sr-only"' : ''}>${html(scene.title)}</h1>
       ${renderBody(scene)}
     </div></div>`;
   story.replaceChildren(root);
   $('#chapterLabel').textContent = PROGRESS[scene.step];
   $('#chapterProgress').value = scene.step;
-  $('#storyClock').textContent = scene.time || '—';
+  reflectStoryClock(storyMinutes(scene.time), scene.step >= 3 && scene.step < 10);
+  if (!state.notices.has(id)) openGuide(id, false);
   $('#exitBtn').hidden = id === 'LEFT';
-  $('#mayaHelp').hidden = ['P00', 'CONSENT', 'LEFT', 'COMPLETE'].includes(id);
   window.scrollTo({top: 0, behavior: 'instant'});
   window.MASULAudio?.enterScene({id, notify: scene.notify});
   if (focus) $('#sceneTitle', root).focus({preventScroll: true});
@@ -196,16 +217,14 @@ function mountScene(id, {focus = true} = {}) {
     if (!target || current !== id) return;
     const option = scene.options[Number(target.dataset.choice)];
     if (!option) return;
-    if (option.drink) state.drink = option.drink;
+    recordChoice(scene, option);
     mountScene(option.to);
   });
 
   const next = (selector, screen) => $(selector, root)?.addEventListener('click', () => mountScene(screen));
   next('#openConsent', 'CONSENT');
   next('#backHome', 'P00');
-  next('#stopAlarm', 'WAKE');
-  next('#openMayaMessage', 'PHONE');
-  next('#openTransport', 'T00');
+  next('#stopAlarm', 'PHONE');
   next('#getReady', 'M00');
   next('#openActivity2', 'A2_INTRO');
   next('#backReflection', 'A2_REFLECTION');
@@ -215,7 +234,7 @@ function mountScene(id, {focus = true} = {}) {
     state.consent = true;
     mountScene('P01');
   });
-  if (scene.layout === 'phone' || scene.layout === 'arrival') {
+  if (scene.layout === 'phone' || scene.conversation) {
     const sceneSignal = screenScope.signal;
     const form = $('#mayaForm', root);
     $('#mayaMessage', root).addEventListener('keydown', (event) => {
@@ -229,7 +248,6 @@ function mountScene(id, {focus = true} = {}) {
       replyToMaya(root, scene.layout === 'phone' ? 'phone' : 'library', sceneSignal);
     });
   }
-  if (scene.layout === 'scenario') $('#openLaptop', root).addEventListener('click', () => enterLaptop(root, scene.activity, screenScope.signal));
   if (scene.layout === 'workspace') setupWorkspace(root, scene, screenScope.signal);
   if (scene.layout === 'reflection') setupReflection(root, scene.activity);
   $('#submitRecord', root)?.addEventListener('click', () => submitRecord(root));
@@ -249,7 +267,13 @@ async function replyToMaya(root, scene, signal) {
     return;
   }
   send.disabled = input.readOnly = true;
-  status.textContent = 'Maya is typing… You can keep going while you wait.';
+  const speech = document.createElement('p');
+  speech.className = 'message-bubble sent';
+  speech.textContent = message;
+  thread.append(speech);
+  thread.scrollTop = thread.scrollHeight;
+  input.value = '';
+  status.textContent = 'Maya is typing…';
   try {
     const response = await fetch('/api/maya', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
@@ -260,42 +284,37 @@ async function replyToMaya(root, scene, signal) {
     if (!response.ok || !result.text?.trim()) throw new Error(result.error || 'Maya couldn’t reply.');
     const turns = [{scene, role: 'user', content: result.accepted_message}, {scene, role: 'assistant', content: result.text}];
     state.maya.push(...turns);
-    thread.insertAdjacentHTML('beforeend', turns.map(mayaBubble).join(''));
+    speech.textContent = turns[0].content;
+    thread.insertAdjacentHTML('beforeend', mayaBubble(turns[1]));
     thread.scrollTop = thread.scrollHeight;
     input.value = '';
     status.textContent = '';
   } catch (error) {
-    if (!signal.aborted) status.textContent = error.message;
+    if (!signal.aborted) {
+      speech.remove();
+      input.value = message;
+      status.textContent = error.message;
+    }
   } finally {
     send.disabled = input.readOnly = false;
+    if (!signal.aborted && document.activeElement === document.body) input.focus({preventScroll: true});
   }
-}
-
-function enterLaptop(root, activity, signal) {
-  const launcher = $('#openLaptop', root);
-  launcher.disabled = true;
-  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && launcher.animate) {
-    const zoom = launcher.animate([
-      {transform: 'scale(1)', opacity: 1}, {transform: 'scale(2.6)', opacity: 0.3}
-    ], {duration: 330, easing: 'cubic-bezier(.35,.12,.3,1)', fill: 'forwards'});
-    zoom.finished.then(() => {
-      if (!signal.aborted) mountScene(`A${activity}_WORK`);
-    }).catch(() => {});
-  } else mountScene(`A${activity}_WORK`);
 }
 
 function closeGuide(restoreFocus = false) {
   $('#mayaGuide').hidden = true;
   $('#mayaHelp').setAttribute('aria-expanded', 'false');
-  if (restoreFocus) $('#mayaHelp').focus();
+  if (restoreFocus) {
+    state.notices.add(current);
+    $('#mayaHelp').focus();
+  }
 }
 
 function openGuide(cue, focus) {
   const guide = $('#mayaGuide');
-  $('#mayaGuideText').textContent = MAYA_GUIDE[cue] || 'Use the highlighted control to continue.';
+  $('#mayaGuideText').textContent = MAYA_GUIDE[cue];
   guide.hidden = false;
   $('#mayaHelp').setAttribute('aria-expanded', 'true');
-  if (cue === 'workspace') workspaceObserver.hint();
   if (focus) $('#dismissGuide').focus();
 }
 
@@ -307,51 +326,29 @@ function workspaceMarkup(id) {
   const activity = state.activities[id - 1];
   const tabs = Object.entries(TABS).map(([key, label]) => `<button type="button" role="tab" id="tab-${key}" aria-selected="false" aria-controls="panel-${key}" data-tab="${key}" tabindex="-1">${label}</button>`).join('');
   return `<div class="laptop" id="workspaceShell${id}">
-    <div class="laptop-top"><span>Campus workspace</span>
-      <div class="window-controls" role="group" aria-label="Workspace layout">
-        <button type="button" id="splitTools" aria-pressed="false">Split view</button>
-        <button type="button" id="expandWorkspace" aria-pressed="false">Maximize</button>
-        <button type="button" id="closeTool">Close app</button>
-      </div>
-    </div>
-    <div id="splitSettings" class="split-settings" hidden><label for="splitRatio">Document width</label>
-      <input id="splitRatio" type="range" min="30" max="70" step="1" value="${activity.ratio}">
-      <output id="splitValue" for="splitRatio">${activity.ratio}%</output></div>
+    <div class="laptop-top"><span>Campus workspace</span><i aria-hidden="true"></i><span>Activity ${id} of 2</span></div>
     <div class="laptop-body">
       <div class="workspace-tabs" role="tablist" aria-label="Laptop workspace">${tabs}</div>
       <div class="laptop-screen">
-        <section id="panel-desktop" class="laptop-desktop" aria-label="Laptop desktop" hidden>
-          <h2>Desktop</h2><p>Choose an app to pick up where you left off.</p>
-        </section>
         <section id="panel-brief" role="tabpanel" aria-labelledby="tab-brief" tabindex="0" hidden>
           <h2>Assignment brief</h2><p class="assignment-lead">${html(ACTIVITIES[id].brief)}</p>
           ${id === 2 ? FICTIONAL_ANSWER : ''}${protocolCard(id)}
         </section>
         <section id="panel-document" role="tabpanel" aria-labelledby="tab-document" hidden>
           <div class="panel-title"><h2>${id === 1 ? 'Untitled report' : 'Your response'}</h2><span class="document-status" id="draftWords${id}"></span></div>
-          <p class="field-label" id="editorLabel${id}">${id === 1 ? 'Fictional report' : 'Explain what you would do'}</p>
-          <div id="editorToolbar" class="editor-toolbar" role="group" aria-label="Document formatting">
-            <button type="button" data-edit="bold" aria-label="Bold" aria-pressed="false"><strong>B</strong></button>
-            <button type="button" data-edit="italic" aria-label="Italic" aria-pressed="false"><em>I</em></button>
-            <button type="button" data-edit="underline" aria-label="Underline" aria-pressed="false"><u>U</u></button>
-            <button type="button" data-edit="formatBlock" data-block="h3">Heading</button>
-            <button type="button" data-edit="formatBlock" data-block="p">Text</button>
-            <button type="button" data-edit="insertUnorderedList" aria-pressed="false">Bullets</button>
-            <button type="button" data-edit="insertOrderedList" aria-pressed="false">Numbering</button>
-          </div>
-          <div id="taskResponse${id}" class="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="editorLabel${id}" data-placeholder="Start writing here…">${activity.draftMarkup}</div>
+          <label class="field-label" for="taskResponse${id}">${id === 1 ? 'Fictional report' : 'Explain what you would do'}</label>
+          <textarea id="taskResponse${id}" rows="8" maxlength="12000">${html(activity.task_response)}</textarea>
           ${id === 2 ? `<label class="field-label" for="disclosureResponse2">${REFLECTIONS[2]}</label>
             <textarea id="disclosureResponse2" rows="3" maxlength="6000">${html(activity.reflections[2])}</textarea><p class="small-note">This prefills Reflection 3 and can be revised there.</p>` : ''}
           <p class="small-note">Draft saved in this browser session.</p>
         </section>
         <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <div class="assistant-heading"><span class="assistant-mark" aria-hidden="true">✧</span><div><h2>AI assistant</h2><p class="small-note">Activity ${id} conversation · Use fictional details only.</p></div></div>
+          <h2>AI assistant</h2><p class="small-note">${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'Your chat here is separate from Activity 1.'} Use your own wording and avoid identifying details.${state.status.approved_storage_enabled ? '' : ' Chat is optional in this demo.'}</p>
           <div class="chat-history" id="chatHistory${id}" role="log" aria-label="Activity ${id} AI conversation"></div>
           <form class="chat-compose" id="chatForm${id}">
             <label class="sr-only" for="prompt${id}">Message to the AI assistant</label>
-            <textarea id="prompt${id}" rows="2" maxlength="4500" placeholder="Write a message…">${html(activity.unsentPrompt || '')}</textarea>
+            <textarea id="prompt${id}" rows="2" maxlength="4500" placeholder="Write a message…"></textarea>
             <button type="submit" class="button-main" id="send${id}">Send</button>
-            ${id === 1 ? '<label class="attach-draft"><input type="checkbox" id="shareDraft"> Include my fictional draft</label>' : ''}
           </form>
           <p class="status-line" id="chatStatus${id}" role="status"></p>
         </section>
@@ -363,7 +360,7 @@ function workspaceMarkup(id) {
         </section>
       </div>
     </div>
-    <div class="laptop-footer"><p id="workspaceStatus${id}" role="status">Before reflection: a written response and one live AI exchange.</p>${button('Continue to reflection', `acceptAnswer${id}`)}</div>
+    <div class="laptop-footer"><p id="workspaceStatus${id}" role="status"></p>${button('Continue to reflection', `acceptAnswer${id}`)}</div>
   </div>`;
 }
 
@@ -371,43 +368,25 @@ function setupWorkspace(root, scene, signal) {
   const id = scene.activity;
   const activity = state.activities[id - 1];
   const tabs = Array.from(root.querySelectorAll('[role="tab"]'));
-  const laptop = $('.laptop', root);
-  const tablist = $('.workspace-tabs', root);
-  const splitToggle = $('#splitTools', root);
-  const maximize = $('#expandWorkspace', root);
-  const close = $('#closeTool', root);
-  const slider = $('#splitRatio', root);
   const task = $('#taskResponse' + id, root);
   const disclosure = $('#disclosureResponse2', root);
   const status = $('#workspaceStatus' + id, root);
-  const promptBox = $('#prompt' + id, root);
   const updateDraft = () => {
-    activity.task_response = editorText(task);
-    activity.draftMarkup = cleanEditorMarkup(task);
+    activity.task_response = task.value;
     if (disclosure) activity.reflections[2] = disclosure.value;
-    const words = activity.task_response.trim().match(/\S+/g)?.length || 0;
+    const words = task.value.trim().match(/\S+/g)?.length || 0;
     $('#draftWords' + id, root).textContent = `${words} ${words === 1 ? 'word' : 'words'}`;
   };
-  const select = (name, focus = false, split = activity.split && ['document', 'chat'].includes(name)) => {
+  const select = (name, focus = false) => {
     activity.tab = name;
-    activity.split = split;
-    const visible = split ? ['document', 'chat'] : name ? [name] : [];
-    workspaceObserver.panels(id, visible);
-    laptop.classList.toggle('is-split', split);
-    splitToggle.setAttribute('aria-pressed', String(split));
-    splitToggle.textContent = split ? 'Single view' : 'Split view';
-    $('#splitSettings', root).hidden = !split;
-    $('#panel-desktop', root).hidden = Boolean(name);
-    close.disabled = !name;
-    tablist.setAttribute('aria-multiselectable', String(split));
     for (const tab of tabs) {
       const active = tab.dataset.tab === name;
-      tab.setAttribute('aria-selected', String(visible.includes(tab.dataset.tab)));
-      tab.tabIndex = (active || (!name && tab === tabs[0])) ? 0 : -1;
-      document.getElementById(tab.getAttribute('aria-controls')).hidden = !visible.includes(tab.dataset.tab);
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
       if (active && focus) tab.focus();
     }
-    if (visible.includes('chat')) {
+    if (name === 'chat') {
       const history = $('#chatHistory' + id, root);
       history.scrollTop = history.scrollHeight;
     }
@@ -421,44 +400,8 @@ function setupWorkspace(root, scene, signal) {
       select(tabs[targets[event.key]].dataset.tab, true);
     });
   }
-  setupRichEditor(task, $('#editorToolbar', root), signal, updateDraft);
+  task.addEventListener('input', updateDraft);
   disclosure?.addEventListener('input', updateDraft);
-  promptBox.addEventListener('input', () => {
-    activity.unsentPrompt = promptBox.value;
-    $('#send' + id, root).textContent = 'Send';
-  });
-  promptBox.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      $('#chatForm' + id, root).requestSubmit();
-    }
-  });
-  splitToggle.addEventListener('click', () => {
-    const panel = ['document', 'chat'].includes(activity.tab) ? activity.tab : 'document';
-    select(panel, false, !activity.split);
-  });
-  close.addEventListener('click', () => {
-    const remaining = activity.split ? (activity.tab === 'chat' ? 'document' : 'chat') : null;
-    select(remaining, false, false);
-    (remaining ? $('#tab-' + remaining, root) : tabs[0]).focus();
-  });
-  const resize = () => {
-    activity.ratio = Number(slider.value);
-    laptop.style.setProperty('--document-width', `${activity.ratio}%`);
-    $('#splitValue', root).textContent = `${activity.ratio}%`;
-  };
-  slider.addEventListener('input', resize);
-  resize();
-  const renderExpanded = () => {
-    root.classList.toggle('workspace-expanded', activity.expanded);
-    maximize.setAttribute('aria-pressed', String(activity.expanded));
-    maximize.textContent = activity.expanded ? 'Restore size' : 'Maximize';
-  };
-  maximize.addEventListener('click', () => {
-    activity.expanded = !activity.expanded;
-    renderExpanded();
-  });
-  renderExpanded();
   $('#workspaceStudyInfo', root).addEventListener('click', openStudyInfo);
   $('#chatForm' + id, root).addEventListener('submit', (event) => {
     event.preventDefault();
@@ -466,20 +409,16 @@ function setupWorkspace(root, scene, signal) {
   });
   $('#acceptAnswer' + id, root).addEventListener('click', () => {
     updateDraft();
-    if (activity.pending) {
-      status.textContent = 'Wait for your current AI reply before continuing.';
-    } else if (activity.task_response.trim().length > 12000) {
-      status.textContent = 'Shorten your fictional response to 12,000 characters.';
+    if (!activity.task_response.trim() || (disclosure && !disclosure.value.trim())) {
+      status.textContent = 'Complete the fictional response in the document.';
+      select('document', true);
     } else if (IDENTIFIER.test(activity.task_response) || IDENTIFIER.test(disclosure?.value || '')) {
       status.textContent = 'Remove possible identifying information from your response.';
+      select('document', true);
+    } else if (state.status.approved_storage_enabled && !activity.turns.some((turn) => turn.exchange_proof)) {
+      status.textContent = activity.pending ? 'Wait for your current AI reply.' : 'This research activity needs a live AI reply.';
+      select('chat', true);
     } else {
-      const missing = [];
-      if (!activity.task_response.trim() || (disclosure && !disclosure.value.trim())) missing.push('your written response in Document');
-      if (!activity.turns.some((turn) => turn.exchange_proof)) missing.push('one live exchange in AI chat');
-      if (missing.length) {
-        status.textContent = 'Before reflection, complete ' + missing.join(' and ') + '.';
-        return;
-      }
       activity.task_response = activity.task_response.trim();
       mountScene(`A${id}_REFLECTION`);
     }
@@ -488,39 +427,19 @@ function setupWorkspace(root, scene, signal) {
   renderHistory(activity, root);
   select(activity.tab);
   const start = performance.now();
-  const [hours, minutes] = scene.time.split(':').map(Number);
-  const clock = $('#storyClock');
-  const initialMinutes = hours * 60 + minutes;
-  const maximum = id === 1 ? 10 * 60 + 44 : 11 * 60 + 44;
+  const initialMinutes = storyMinutes(scene.time);
+  const maximum = storyMinutes(STORY_SCENES[`A${id}_REFLECTION`].time) - 1;
   const elapsed = () => (activity.clockElapsed || 0) + performance.now() - start;
   const renderClock = () => {
     const displayed = Math.min(maximum, initialMinutes + Math.floor(elapsed() / 10000));
-    clock.textContent = `${String(Math.floor(displayed / 60)).padStart(2, '0')}:${String(displayed % 60).padStart(2, '0')}`;
+    reflectStoryClock(displayed, true);
   };
   renderClock();
   const tick = setInterval(renderClock, 1000);
   signal.addEventListener('abort', () => {
     activity.clockElapsed = elapsed();
     clearInterval(tick);
-    workspaceObserver.end();
   }, {once: true});
-}
-
-function replyMarkup(text) {
-  const inline = (value) => html(value)
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  return text.split(/\n\s*\n/).map((paragraph) => {
-    const lines = paragraph.split(/\r?\n/);
-    const bullet = /^\s*[-*] +/;
-    const numbered = /^\s*\d+\. +/;
-    const list = lines.every((line) => bullet.test(line)) ? ['ul', bullet]
-      : lines.every((line) => numbered.test(line)) ? ['ol', numbered] : null;
-    if (list) {
-      const [tag, prefix] = list;
-      return `<${tag}>${lines.map((line) => `<li>${inline(line.replace(prefix, ''))}</li>`).join('')}</${tag}>`;
-    }
-    return `<p>${inline(paragraph).replace(/^#{1,3} (.+)$/gm, '<strong>$1</strong>')}</p>`;
-  }).join('');
 }
 
 function renderHistory(activity, root, waitingPrompt) {
@@ -529,9 +448,9 @@ function renderHistory(activity, root, waitingPrompt) {
   if (waitingPrompt) turns.push({role: 'user', content: waitingPrompt, waiting: true});
   history.innerHTML = turns.length
     ? turns.map((turn) => `<div class="chat-turn ${turn.role}"><strong>${turn.role === 'user' ? 'You' : 'AI assistant'}</strong>
-      ${turn.role === 'assistant' ? replyMarkup(turn.content) : `<p>${html(turn.content)}</p>`}
+      <p>${html(turn.content)}</p>
       ${turn.waiting ? '<small>Sending…</small>' : ''}</div>`).join('')
-    : '<div class="chat-empty"><span aria-hidden="true">✧</span><p>Your conversation starts here.</p></div>';
+    : '<p class="small-note">Your conversation starts here.</p>';
   history.scrollTop = history.scrollHeight;
 }
 
@@ -541,16 +460,16 @@ async function sendAI(activity, root, signal) {
   const send = $('#send' + id, root);
   const status = $('#chatStatus' + id, root);
   const prompt = input.value.trim();
-  const draft = id === 1 && $('#shareDraft', root).checked ? activity.task_response.trim() : '';
+  const draft = id === 1 ? activity.task_response.trim().slice(0, 6000) : '';
   if (!prompt || activity.pending) return;
   if (activity.turns.length >= 80) return announce('This conversation has reached its message limit. You can still edit and reflect.');
   if (IDENTIFIER.test(prompt) || IDENTIFIER.test(draft)) return announce('Remove possible identifiers from your message and fictional draft.');
-  if (draft.length > 6000) return announce('The shared draft must be 6,000 characters or fewer. You can send without it.');
   const previous = activity.turns.at(-1);
   const promptId = `${activity.conversation_id}-T${activity.turns.length + 1}`;
   const createdAt = new Date().toISOString();
   activity.pending = true;
   send.disabled = true;
+  send.textContent = 'Sending…';
   input.readOnly = true;
   status.textContent = 'The assistant is working on your reply…';
   const slow = setTimeout(() => {
@@ -581,14 +500,13 @@ async function sendAI(activity, root, signal) {
       redaction_count: Number(response.response_redaction_count || 0), exchange_proof: response.exchange_proof
     });
     input.value = '';
-    activity.unsentPrompt = '';
     send.textContent = 'Send';
     status.textContent = 'Reply received.';
-    $('#workspaceStatus' + id, root).textContent = 'Before reflection: review your written response.';
+    $('#workspaceStatus' + id, root).textContent = '';
     renderHistory(activity, root);
   } catch (error) {
     if (!signal.aborted) {
-      status.textContent = `${error.message} Your message is still here.`;
+      status.textContent = `${error.message} Your message is still here.${state.status.approved_storage_enabled ? '' : ' You can continue in Document.'}`;
       send.textContent = 'Retry';
       renderHistory(activity, root);
     }
@@ -646,7 +564,7 @@ function approvedResearchPayload() {
     client_version: CLIENT_VERSION,
     activities: state.activities.map((activity) => ({
       id: activity.id, scenario: activity.scenario, tool: activity.tool, conversation_id: activity.conversation_id,
-      completion_status: activity.completion_status, decisions: [], turns: activity.turns,
+      completion_status: activity.completion_status, decisions: activity.decisions, turns: activity.turns,
       task_response: {text: activity.task_response, redaction_count: 0}, reflections: activity.reflections, selfcheck: activity.selfcheck
     }))
   };
@@ -686,15 +604,13 @@ function leaveStudy() {
   state.activities = [newActivity(1), newActivity(2)];
   state.consent = false;
   state.maya = [];
-  state.drink = null;
   state.sessionCode = randomId();
   mountScene('LEFT');
 }
 
 $('#mayaHelp').addEventListener('click', () => {
   if (!$('#mayaGuide').hidden) return closeGuide(true);
-  const layout = STORY_SCENES[current]?.layout;
-  openGuide(layout === 'review' ? 'privacy' : layout, true);
+  openGuide(current, true);
 });
 $('#dismissGuide').addEventListener('click', () => closeGuide(true));
 document.addEventListener('keydown', (event) => {

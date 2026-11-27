@@ -49,7 +49,18 @@ Never commit either value to GitHub.
 | `MASUL_GOOGLE_SHEETS_SECRET` | The exact value of the Apps Script `MASUL_WEBHOOK_SECRET` Script Property |
 | `MASUL_ADMIN_KEY` | A separate strong private password for the Researcher dashboard |
 
-Approved mode requires university-approved storage and processing. For a hosted demo with working chat, configure `MASUL_OLLAMA_URL` to an authorized private Ollama endpoint reachable by the Render server, and set `MASUL_OLLAMA_MODEL` to its installed local Qwen model. A hosted service’s loopback address refers to the hosting instance. The story can open with the model offline, but the two activities require genuine replies and cannot be submitted until the model is available.
+### Connect the live AI service
+
+Open the MASUL service in Render and select **Environment**. Add these values, then choose **Save and deploy**:
+
+| Variable | Value |
+|---|---|
+| `MASUL_OLLAMA_URL` | The base URL of your authorized private Ollama server as seen by Render, including `http://` or `https://`. Leave out `/api/chat`. |
+| `MASUL_OLLAMA_MODEL` | The exact model name installed on that server, for example `qwen2.5:3b`. |
+
+Open `/api/status` on the deployed site. A `model_connection` of `ready` means Render sees the selected installed model. `render_loopback` means it cannot reach Ollama at the hosting instance’s loopback address. `model_missing` means the server answered but lacks that model. `unreachable` means the configured server did not respond as expected. Then send a fictional test message to confirm generation.
+
+If Ollama runs only on your PC, use the local MASUL demo there. A Render service cannot reach your PC by setting its environment variable to `127.0.0.1`. Synthetic demo players can complete both activities without chat. Approved research sessions require live replies in both activities, using university-approved storage and processing.
 
 ## After deployment
 

@@ -106,6 +106,16 @@ class Component2ResearchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run.qwen_chat([{'role': 'user', 'content': 'Test'}], 10, .2)
 
+    def test_model_status_explains_an_unreachable_render_loopback(self):
+        with patch.dict(run.os.environ, {'RENDER': 'true'}), patch.object(run, 'OLLAMA', 'http://127.0.0.1:11434'):
+            with patch.object(run.urllib.request, 'urlopen', side_effect=TimeoutError):
+                self.assertEqual(run.model_connection(), 'render_loopback')
+            with patch.object(run.urllib.request, 'urlopen', return_value=io.BytesIO(b'{"models":[]}')):
+                self.assertEqual(run.model_connection(), 'model_missing')
+            tags = io.BytesIO(json.dumps({'models': [{'name': run.MODEL}]}).encode())
+            with patch.object(run.urllib.request, 'urlopen', return_value=tags):
+                self.assertEqual(run.model_connection(), 'ready')
+
     def test_model_outage_does_not_generate_or_sign_a_fallback(self):
         from types import SimpleNamespace
         for route, model_call, payload in (
@@ -139,6 +149,27 @@ class Component2ResearchTests(unittest.TestCase):
         record['activities'][1]['turns'][1]['content'] += ' changed'
         with self.assertRaisesRegex(ValueError, 'could not be verified'):
             run.normalise_payload(record)
+
+    def test_current_demo_can_complete_both_activities_without_chat(self):
+        record = json.loads(json.dumps(self.fixtures[0]))
+        record['client_version'] = run.LIVE_CLIENT_VERSION
+        for activity in record['activities']:
+            activity['turns'] = []
+        with patch.object(run, 'APPROVED', False):
+            self.store.submit(run.normalise_payload(record))
+        detail = self.store.session_detail(record['session_code'])
+        self.assertEqual(detail['session']['completion_status'], 'complete')
+        self.assertEqual(len(detail['reflections']), 8)
+        self.assertEqual(detail['turns'], [])
+        self.assertEqual([item['ai_use_requirement_status'] for item in detail['summaries']], ['not_required_not_used'] * 2)
+        self.assertFalse(any(row['issue_code'] in ('missing_student_prompt', 'missing_ai_response') for row in detail['quality']))
+        with patch.object(run, 'APPROVED', True):
+            with self.assertRaisesRegex(ValueError, 'live AI exchange is required'):
+                run.normalise_payload(record)
+        record['client_version'] = run.REQUIRED_LIVE_CLIENT_VERSION
+        with patch.object(run, 'APPROVED', False):
+            with self.assertRaisesRegex(ValueError, 'live AI exchange is required'):
+                run.normalise_payload(record)
 
     def test_privacy_screening_and_prohibited_story_fields(self):
         normalized = run.normalise_payload(self.fixtures[2])

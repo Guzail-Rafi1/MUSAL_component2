@@ -43,12 +43,12 @@
 
   function profileForScene(scene) {
     const id = String(scene?.id || '');
-    if (/^(P00|CONSENT|P01|WAKE|PHONE|M00|M02)$/.test(id)) return 'morning';
+    if (/^(P00|CONSENT|P01|PHONE|M00|M02)$/.test(id)) return 'morning';
     if (id === 'M01') return 'cafe';
-    if (/^(CLASS|T0[0-2])$/.test(id)) return 'campus';
+    if (/^T0[0-2]$/.test(id)) return 'campus';
     if (id === 'C00') return 'deadline';
     if (id === 'C10') return 'library';
-    if (/^(A[12]_(INTRO|WORK|REFLECTION)|END_CARD)$/.test(id)) return 'assignment';
+    if (/^(A[12]_(WORK|REFLECTION)|A2_INTRO|END_CARD)$/.test(id)) return 'assignment';
     if (id === 'BRIDGE') return 'night';
     if (id === 'COMPLETE') return 'closing';
     return 'silent';
@@ -161,6 +161,7 @@
     const motionDuck = reducedMotion.matches ? 0.72 : 1;
     setParam(focusGain.gain, PROFILES[currentProfile].mix * conversationDuck * motionDuck, focusSeconds);
     score?.setPlaying(started && targetVolume() > 0);
+    syncAlarm();
   }
 
   function updateControls() {
@@ -211,7 +212,20 @@
   function playAlarm() {
     if (!canPlayEffects() || pendingScene?.id !== 'P01') return;
     const now = context.currentTime + 0.08;
-    alarmNotes = [0, 0.36, 0.72].map((offset, index) => makeTone(now + offset, index % 2 ? 510 : 440, 0.22, 0.025));
+    alarmNotes = [0, 0.36, 0.72].map((offset, index) => makeTone(now + offset, index % 2 ? 620 : 510, 0.24, 0.042));
+  }
+
+  function syncAlarm() {
+    const shouldRing = pendingScene?.id === 'P01' && canPlayEffects();
+    if (shouldRing && alarmTimer === null) {
+      playAlarm();
+      alarmTimer = window.setInterval(playAlarm, 2100);
+    } else if (!shouldRing && alarmTimer !== null) {
+      window.clearInterval(alarmTimer);
+      alarmTimer = null;
+      for (const note of alarmNotes) note?.stop(context.currentTime + 0.02);
+      alarmNotes = [];
+    }
   }
 
   function playNotification(delay) {
@@ -249,22 +263,12 @@
   function scheduleSceneEffects(scene) {
     if (!canPlayEffects()) return;
     const id = String(scene?.id || '');
-    if (id === 'P01' && alarmTimer === null) {
-      playAlarm();
-      alarmTimer = window.setInterval(playAlarm, 2250);
-    }
     if (scene?.notify && currentProfile !== 'night') playNotification(0.18);
     if (id === 'T02' || id === 'C00') playFootsteps();
   }
 
   function enterScene(scene) {
     if (scene?.id === pendingScene?.id) return;
-    if (pendingScene?.id === 'P01' && context) {
-      if (alarmTimer !== null) window.clearInterval(alarmTimer);
-      alarmTimer = null;
-      for (const note of alarmNotes) note?.stop(context.currentTime + 0.02);
-      alarmNotes = [];
-    }
     pendingScene = scene || {};
     const previousProfile = currentProfile;
     currentProfile = profileForScene(pendingScene);
@@ -273,6 +277,7 @@
       crossfadeTo(currentProfile);
       updateOutput(CROSSFADE_SECONDS);
     }
+    syncAlarm();
     scheduleSceneEffects(pendingScene);
   }
 
@@ -309,7 +314,6 @@
     }
     enabled = !enabled;
     if (enabled && context?.state === 'suspended') context.resume();
-    if (enabled && pendingScene?.id === 'P01') scheduleSceneEffects(pendingScene);
     updateOutput(0.25);
     updateControls();
   }
@@ -370,7 +374,7 @@
     enterScene,
     setConversationActive,
     profileForScene,
-    getSnapshot: () => ({started, enabled, volume, currentProfile, conversationActive})
+    getSnapshot: () => ({started, enabled, volume, currentProfile, conversationActive, alarmRinging: alarmTimer !== null})
   });
 
   setupControls();

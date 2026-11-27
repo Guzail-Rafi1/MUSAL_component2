@@ -1,5 +1,15 @@
 # Test results — 19 November 2026
 
+## Dialogue, story clock and side guide — 27 November 2026
+
+- 19 Python tests and 12 JavaScript tests passed, including repeating the alarm, stopping it on the phone transition, and distinguishing Ollama deployment failures.
+- Four Chrome journeys covered the new speech and thought bubbles, the clock and guide, and opening Activity 1 directly in the laptop. One used live Qwen in both activities and exchanged multiple messages with Maya. Three skipped AI entirely. Each reached the final screen with eight reflections.
+
+## Previous layout with optional demo chat — 26 November 2026
+
+- 18 Python tests and 11 JavaScript tests passed. The v5 demo accepts two completed activities with zero chat turns, while approved mode still requires live exchanges. Submitted replies still require valid proofs.
+- Chrome passed four complete routes through the restored story and tabbed workspace at desktop and mobile widths. One route used real Qwen for Maya on the phone and at the library, plus both academic conversations. Three routes continued through both activities without chat. All four saved eight reflections and the privacy confirmations.
+
 ## Live Qwen and interactive workspace — 26 November 2026
 
 - 17 Python research tests and 11 JavaScript tests passed, including outage responses, verification of live exchanges, and exclusion of optional workspace events.

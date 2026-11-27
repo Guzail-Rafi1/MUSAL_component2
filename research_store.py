@@ -25,12 +25,17 @@ REFLECTION_QUESTIONS = [
 CODING_VERSION = 'component2-provisional-v1'
 OBSERVATION_METHOD = 'saved_event_and_5_word_phrase_overlap_v1'
 GUIDED_CLIENT_VERSION = 'story-client-v3'
-LIVE_CLIENT_VERSION = 'story-client-v4'
+REQUIRED_LIVE_CLIENT_VERSION = 'story-client-v4'
+LIVE_CLIENT_VERSION = 'story-client-v5'
 
 
-def requires_ai_exchange(activity_id, client_version=None):
-    """Keep the previous demo's Activity 2 rules when interpreting old records."""
-    return int(activity_id) == 1 or client_version in (GUIDED_CLIENT_VERSION, LIVE_CLIENT_VERSION)
+def requires_ai_exchange(activity_id, client_version=None, approved=False):
+    """Keep the original exchange requirements when interpreting older records."""
+    if approved:
+        return True
+    if client_version == LIVE_CLIENT_VERSION:
+        return False
+    return int(activity_id) == 1 or client_version in (GUIDED_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION)
 
 
 def utc_now():
@@ -317,7 +322,7 @@ class ResearchStore:
             connection.execute('INSERT INTO raw_submissions VALUES(?,?,?,?,?,?)',
                                (new_id('RAW'), session_code, raw, total_redactions, now, digest))
             for activity in activities:
-                ai_required = requires_ai_exchange(activity['id'], payload.get('client_version'))
+                ai_required = requires_ai_exchange(activity['id'], payload.get('client_version'), approved=self.mode == 'approved')
                 self._insert_activity(connection, session_code, activity, now, analysis_enabled, ai_required)
             self._insert_session_quality(connection, session_code, activities, complete, total_redactions, now)
         return {'duplicate': False, 'session_code': session_code}

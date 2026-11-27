@@ -77,7 +77,7 @@ test('the complete screenplay maps to expressive cues and choice-neutral soundsc
     campus: ['T00', 'T01', 'T02'],
     deadline: ['C00'],
     library: ['C10'],
-    assignment: ['A1_INTRO', 'A1_WORK', 'A1_REFLECTION', 'A2_INTRO', 'A2_WORK', 'A2_REFLECTION', 'END_CARD'],
+    assignment: ['A1_WORK', 'A1_REFLECTION', 'A2_INTRO', 'A2_WORK', 'A2_REFLECTION', 'END_CARD'],
     night: ['BRIDGE'],
     closing: ['COMPLETE'],
     silent: ['LEFT']
@@ -103,7 +103,6 @@ test('the score starts on interaction, crossfades, and leaves the research decis
   assert.ok(played.some((note) => note.wave === 3), 'deadline uses a bass pulse');
   const startOfStudy = played.length;
   audio.enterScene({id: 'C10'});
-  audio.enterScene({id: 'A1_INTRO'});
   audio.enterScene({id: 'A1_WORK'});
   assert.equal(context.gains[1].ramps.at(-1).value, 0.30);
   audio.setConversationActive(true);
@@ -134,11 +133,28 @@ test('reduced-motion users get quiet sustained harmony without pulses or scene e
   assert.equal(context.gains[1].ramps.at(-1).value, 0.72);
 });
 
+test('the alarm repeats on the alarm screen and stops before the phone message', async () => {
+  const {audio, played, advance, timers} = loadAudioDirector();
+  audio.enterScene({id: 'P01'});
+  await audio.start();
+  assert.equal(audio.getSnapshot().alarmRinging, true);
+  const firstRing = played.filter((note) => !note.wave).length;
+  assert.equal(firstRing, 3);
+  advance(2.1);
+  assert.ok(played.filter((note) => !note.wave).length >= firstRing + 3);
+  const timerCount = timers.size;
+  audio.enterScene({id: 'PHONE'});
+  assert.equal(audio.getSnapshot().alarmRinging, false);
+  assert.equal(timers.size, timerCount - 1);
+});
+
 test('every authored screen has an audio profile and a valid destination', () => {
   const {audio} = loadAudioDirector();
   const scenes = vm.runInNewContext(sceneSource + '\nSTORY_SCENES');
+  const tips = vm.runInNewContext(sceneSource + '\nMAYA_GUIDE');
   for (const [id, screen] of Object.entries(scenes)) {
     assert.equal(audio.profileForScene({id}) === 'silent', id === 'LEFT', id);
+    assert.ok(tips[id] && tips[id].split(/\s+/).length <= 12, id);
     for (const option of screen.options || []) assert.ok(scenes[option.to], option.to);
   }
   assert.match(appSource, /window\.MASULAudio\?\.enterScene\(\{id, notify: scene.notify\}/);
@@ -179,30 +195,20 @@ test('fixed scenarios and required reflections remain exact', () => {
 
 test('the laptop has four independent tabs and no study scoring', () => {
   for (const tab of ['brief', 'document', 'chat', 'resources']) assert.ok(appSource.includes(`id="panel-${tab}"`));
-  assert.doesNotMatch(sceneSource, /research: 'independent_work'|research: 'ai_assistance'/);
-  assert.match(appSource, /one live exchange in AI chat/);
-  assert.match(appSource, /const workspaceObserver = createWorkspaceObserver\(\)/);
+  assert.match(sceneSource, /choice\('Open laptop', 'A1_WORK'\)/);
+  assert.doesNotMatch(sceneSource, /A1_INTRO/);
+  assert.match(appSource, /state\.status\.approved_storage_enabled && !activity\.turns\.some/);
+  assert.match(appSource, /<textarea id="taskResponse/);
+  assert.doesNotMatch(appSource, /splitTools|expandWorkspace|closeTool|workspaceObserver/);
   assert.match(appSource, /story.replaceChildren\(root\)/);
   assert.doesNotMatch(appSource, /ethical score|misconduct probability|localStorage|sessionStorage/i);
 });
 
-test('workspace observation has no effect without an explicitly supplied sink', () => {
-  const source = fs.readFileSync(path.join(root, 'static', 'workspace-tools.js'), 'utf8');
-  let currentTime = 0;
-  const createObserver = vm.runInNewContext(source + '\ncreateWorkspaceObserver', {performance: {now: () => currentTime}});
-  const observer = createObserver();
-  observer.panels(1, ['chat']);
-  observer.hint();
-  observer.end();
-  const events = [];
-  const reviewed = createObserver((event) => events.push(event));
-  reviewed.panels(1, ['document']);
-  reviewed.hint();
-  currentTime = 200;
-  reviewed.end();
-  assert.equal(events.length, 3);
-  assert.equal(events[2].elapsed_ms, 200);
-  assert.doesNotMatch(source, /fetch\(|localStorage|sessionStorage/);
+test('Maya chat is isolated from the academic submission', () => {
+  assert.match(appSource, /<textarea id="mayaMessage"/);
+  assert.match(appSource, /fetch\('\/api\/maya'/);
+  const payload = appSource.slice(appSource.indexOf('function approvedResearchPayload'), appSource.indexOf('async function submitRecord'));
+  assert.doesNotMatch(payload, /state\.maya|mayaThread|mayaMessage/);
 });
 
 test('Activity 2 shows the unverified AI assignment and captures decision plus acknowledgement', () => {

@@ -2,9 +2,9 @@
 
 MASUL Component 2 is a screen-by-screen campus story with a normalized research backend, locally hosted Qwen/Ollama chat, and adaptive audio. The participant chooses a fictional route through campus and completes two non-assessed AI activities.
 
-The participant flow runs from consent through the phone alarm, the 8:05 reveal, Maya’s notification, breakfast, the class reminder, the transport choice and the library. The laptop opens Assignment, Document, AI chat and Resources. Its rich-text editor saves formatting in browser memory, and Document and AI chat can be resized in a split workspace. Participants choose their own working order. Each activity requires a live AI exchange, a fictional response and its four protocol reflections before final privacy review.
+The participant flow runs from consent through the looping alarm, Maya’s messages, breakfast, transport and the library. Every scene has a short navigation tip. The side clock advances with the story and shows the fictional time remaining after the deadline reveal. It never blocks progress. The library dialogue opens Activity 1 directly in the laptop, with separate Assignment, Document, AI chat and Resources tabs. Each activity requires the fictional response and its four protocol reflections before final privacy review. AI chat is optional in the synthetic demo. Approved research mode requires a live exchange in each activity.
 
-Maya uses the local model with separate character and scene instructions. The phone and library chats share recent messages held in browser memory. Navigation pop-ups explain controls and can be dismissed. Maya’s conversation, UI events, story selections and fictional clock are excluded from the research record. The workbook retains the exact de-identified fictional draft context only when the participant chooses to share it with the academic assistant. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
+Maya uses the local model with separate character and scene instructions. The phone and library chats share recent messages held in browser memory. Navigation pop-ups explain controls and can be dismissed. Maya’s conversation, UI events, story selections and fictional clock are excluded from the research record. When the participant sends a message to the Activity 1 assistant, the record retains the exact de-identified fictional draft context supplied with the prompt. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
 
 > **Status:** synthetic/demo-only. The redesigned interface and additional instrument fields still require PI review and any necessary HREC amendment before live use. See [the protocol review](PROTOCOL_REVIEW_STATUS.md).
 
@@ -29,9 +29,7 @@ The fixture includes a two-activity multi-prompt session, a clearly scripted ses
 
 ## Qwen and automated summaries
 
-Both chats use the configured local Ollama endpoint (`http://127.0.0.1:11434`) and model (`qwen2.5:3b`) by default. Start Ollama and install that model, or set `MASUL_OLLAMA_MODEL` to another local Qwen model. If generation fails, the participant sees a retry message and the attempt creates no exchange. Submissions verify signed live replies in both activities. Exchange proofs are discarded before storage and export. Earlier synthetic fixtures remain identifiable in the Researcher dashboard.
-
-The browser’s optional workspace observer is disconnected. Testing it requires supplying an explicit local sink. Keep that sink disconnected from production submissions until the PI approves the collection, disclosure, schema and storage of additional measures.
+Both chats use the configured local Ollama endpoint (`http://127.0.0.1:11434`) and model (`qwen2.5:3b`) by default. Start Ollama and install that model, or set `MASUL_OLLAMA_MODEL` to another local Qwen model. If generation fails, the participant sees a retry message and the attempt creates no exchange. Submitted AI turns are verified against signed live replies. Exchange proofs are discarded before storage and export. Earlier synthetic fixtures remain identifiable in the Researcher dashboard.
 
 Research summary generation is disabled by default pending approval. Once the PI has approved local Qwen processing, enable it before starting the server:
 
@@ -120,7 +118,7 @@ Do not enable this for live participants unless the PI/HREC and university appro
 
 ## Data and privacy behavior
 
-- Participants choose their working order in the workspace. Their academic decisions are reflected in their written responses and reflections. The live client collects no initial-choice cards, tab events, hint usage, or tool durations.
+- The activities record written responses and reflections. Activity 2 also records its explicit starting choice. Model exchanges are recorded when used. Tab events, hint usage, the fictional clock and tool durations are excluded.
 - Each conversation turn is stored separately in chronological order; prompt-response pairs are derived during export.
 - Task responses, decisions, observed actions, and self-reports are separate. A selected verification/editing option is never treated as proof that the action occurred.
 - Final observed chatbot use is based on actual saved student prompts. If a participant initially selects independent work and later sends a prompt, the normalized route is `initial_independent_then_chatbot` and the final status is `chatbot_used`.
@@ -162,4 +160,4 @@ The browser branch test requires a local Chrome/Edge DevTools endpoint on port `
 node tests/browser_story_test.mjs
 ```
 
-The test covers Maya’s recall across scenes, both breakfast and travel branches, document-first and AI-first work, formatting and split/resizing, live chats with follow-ups, a retry after an outage, eight reflections, privacy gating, submission, withdrawal, and the researcher dashboard. See [TEST_RESULTS.md](TEST_RESULTS.md). The generated illustrations are documented in [image provenance](static/assets/IMAGE_ASSETS.md).
+The test covers Maya’s recall across scenes, breakfast and travel branches, the original workspace tabs, optional live chats with follow-ups, completing both activities without a chat, eight reflections, privacy gating, withdrawal and the researcher dashboard. See [TEST_RESULTS.md](TEST_RESULTS.md). The generated illustrations are documented in [image provenance](static/assets/IMAGE_ASSETS.md).
