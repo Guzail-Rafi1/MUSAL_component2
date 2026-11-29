@@ -19,4 +19,6 @@ The v6 synthetic demo adapts Scenario B into an Activity 2 library conversation,
 
 The v7 synthetic demo opens an investigation workspace before Maya asks for free-text advice and the fixed disclosure follow-ups. The client version distinguishes this flow in exports. Automatic display of the AI assistant does not generate a participant tool-access event.
 
+The v8 synthetic demo adds a first-open assistant pop-up and collects two free-text replies from the participant. The second reply combines disclosure and reasoning. The client version keeps these records distinguishable from earlier dialogue flows.
+
 The requested automatic “marks” feature was not implemented because it directly conflicts with Protocol v1.0. The interface instead provides a neutral completion/privacy checklist that does not judge report quality or create a score.

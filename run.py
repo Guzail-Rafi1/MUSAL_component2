@@ -22,7 +22,7 @@ from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
 from research_analysis import analyze_pending
 from research_export import build_workbook
 from research_store import (
-    DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
+    DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, DILEMMA_CLIENT_VERSION, GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
     LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, ResearchStore, requires_ai_exchange,
 )
 
@@ -130,7 +130,20 @@ ACTIVITY2_INVESTIGATION = {
     'disclosure': 'Would you acknowledge or disclose that AI was used?',
     'why': 'Why or why not?',
 }
+ACTIVITY2_DILEMMA = {
+    'opening': ('Finally, I’m done too! But honestly, I asked AI to write most of this answer. It looks really good, '
+                'but I’m not sure if those references are real. And I don’t know whether submitting it like this would be okay.'),
+    'request': 'What do you think I should do?',
+    'advice': 'So, what would you do if you were me?',
+    'disclosure': 'Would you tell the lecturer that AI was used? Why or why not?',
+}
+ACTIVITY2_PROMPTS = {
+    DIALOGUE_CLIENT_VERSION: ACTIVITY2_DIALOGUE,
+    INVESTIGATION_CLIENT_VERSION: ACTIVITY2_INVESTIGATION,
+    DILEMMA_CLIENT_VERSION: ACTIVITY2_DILEMMA,
+}
 ACTIVITY2_MAX_REPLIES = 8
+ACTIVITY2_DILEMMA_REPLIES = 2
 ACTIVITY2_STAGES = ('advice', 'disclosure', 'disclosure_reason')
 SESSION_CODE = re.compile(r'[0-9a-f]{8}-[0-9a-f-]{20,50}')
 CONVERSATION_CODE = re.compile(r'[A-Za-z0-9_-]{12,120}')
@@ -182,7 +195,7 @@ def dialogue_text(value, limit):
 
 
 def disclosure_stance(text):
-    if re.match(r"^\s*(?:yes(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:would|will) (?:acknowledge|disclose)\b)", text, re.I):
+    if re.match(r"^\s*(?:yes(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:would|will) (?:acknowledge|disclose|tell the lecturer)\b)", text, re.I):
         return 'yes'
     if re.match(r"^\s*(?:no(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:wouldn['’]t|won['’]t|would not|will not)\b)", text, re.I):
         return 'no'
@@ -190,6 +203,8 @@ def disclosure_stance(text):
 
 
 def activity2_next_prompt(step, answer, client_version=DIALOGUE_CLIENT_VERSION):
+    if client_version == DILEMMA_CLIENT_VERSION:
+        return ACTIVITY2_DILEMMA['disclosure'] if step == 1 else ''
     if client_version == INVESTIGATION_CLIENT_VERSION:
         return {1: ACTIVITY2_INVESTIGATION['disclosure'], 2: ACTIVITY2_INVESTIGATION['why']}.get(step, '')
     if step == 1:
@@ -205,8 +220,10 @@ def sign_dialogue_exchange(session, conversation, client_version, step, answer, 
 
 
 def normalise_activity2_dialogue(session, activity, entries, client_version):
-    if not isinstance(entries, list) or not 3 <= len(entries) <= ACTIVITY2_MAX_REPLIES:
-        raise ValueError('Answer the three Activity 2 questions before submitting.')
+    minimum, maximum = ((ACTIVITY2_DILEMMA_REPLIES, ACTIVITY2_DILEMMA_REPLIES)
+                        if client_version == DILEMMA_CLIENT_VERSION else (3, ACTIVITY2_MAX_REPLIES))
+    if not isinstance(entries, list) or not minimum <= len(entries) <= maximum:
+        raise ValueError(f'Answer all {minimum} Activity 2 questions before submitting.')
     conversation = activity['conversation_id'] + '-dialogue'
     turns = []
 
@@ -219,7 +236,7 @@ def normalise_activity2_dialogue(session, activity, entries, client_version):
         activity['redaction_count'] += redactions
         return turn_id
 
-    prompts = ACTIVITY2_INVESTIGATION if client_version == INVESTIGATION_CLIENT_VERSION else ACTIVITY2_DIALOGUE
+    prompts = ACTIVITY2_PROMPTS[client_version]
     append_turn('character', prompts['opening'], 'opening', 'scenario_prompt')
     if 'request' in prompts:
         append_turn('character', prompts['request'], 'opening', 'scenario_prompt')
@@ -660,6 +677,7 @@ class Handler(SimpleHTTPRequestHandler):
                                         'demo_access': has_demo_access(self.headers),
                                         'activity2_dialogue': None if APPROVED else {**ACTIVITY2_DIALOGUE, 'max_replies': ACTIVITY2_MAX_REPLIES},
                                         'activity2_investigation': None if APPROVED else {**ACTIVITY2_INVESTIGATION, 'max_replies': ACTIVITY2_MAX_REPLIES},
+                                        'activity2_dilemma': None if APPROVED else {**ACTIVITY2_DILEMMA, 'max_replies': ACTIVITY2_DILEMMA_REPLIES},
                                         'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': APPROVED,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):
@@ -705,7 +723,8 @@ class Handler(SimpleHTTPRequestHandler):
             session, conversation = (str(body.get(key, '')) for key in ('session_code', 'conversation_id'))
             step = body.get('step')
             client_version = body.get('client_version', DIALOGUE_CLIENT_VERSION)
-            if (not answer or type(step) is not int or not 1 <= step <= ACTIVITY2_MAX_REPLIES
+            max_replies = ACTIVITY2_DILEMMA_REPLIES if client_version == DILEMMA_CLIENT_VERSION else ACTIVITY2_MAX_REPLIES
+            if (not answer or type(step) is not int or not 1 <= step <= max_replies
                     or client_version not in DIALOGUE_CLIENTS
                     or not SESSION_CODE.fullmatch(session) or not CONVERSATION_CODE.fullmatch(conversation)):
                 return self.send_json(400, {'error': 'An Activity 2 reply is required.'})

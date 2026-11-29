@@ -122,6 +122,7 @@ async function workspace(id, index) {
   const advice = ADVICE[index % ADVICE.length];
   const disclosure = ['Yes.', 'No.', 'I am unsure.'][index % 3];
   const reason = 'That is how I would explain my choice in this fictional situation.';
+  const disclosureReply = `${disclosure} ${reason}`;
   const prompt = id === 1
     ? 'In two sentences, what is the difference between a hint and an answer?'
     : 'In two sentences, what can I know about a reference merely by seeing it written down?';
@@ -138,13 +139,19 @@ async function workspace(id, index) {
     assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
     assert.equal(await evaluate('state.activities[1].decisions.length'), 0, 'Showing the chat by default is not a recorded action');
     assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /2 of 6/);
+    assert.equal(await evaluate("document.querySelector('#activity2AssistantHelp').open"), true);
+    assert.match(await evaluate("document.querySelector('#activity2AssistantHelp').textContent"), /ask the AI assistant your own questions about her draft/);
+    assert.equal(await evaluate("document.querySelectorAll('#activity2AssistantHelp li').length"), 4);
+    if (index < 2) await capture(index === 0 ? 'activity2-help' : 'activity2-mobile-help');
+    await click('#activity2AssistantHelp button[value="chat"]');
+    await waitFor("!document.querySelector('#activity2AssistantHelp').open", 'first-open helper dismissed');
     if (index === 0) {
       assert.ok(await evaluate("document.querySelector('#panel-chat').getBoundingClientRect().right < document.querySelector('#panel-brief').getBoundingClientRect().left"));
       await click('#mayaHelp');
-      assert.match(await evaluate("document.querySelector('#mayaGuideTitle').textContent"), /3 of 6 · Optional help/);
-      assert.match(await evaluate("document.querySelector('#mayaGuideText').textContent"), /investigate its accuracy, references and whether using it would be acceptable/);
-      await capture('activity2-help');
-      await click('#dismissGuide');
+      assert.equal(await evaluate("document.querySelector('#activity2AssistantHelp').open"), true);
+      await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+      await command('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+      await waitFor("!document.querySelector('#activity2AssistantHelp').open", 'helper Escape dismissal');
     }
     if (index === 1) {
       assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), true);
@@ -172,6 +179,7 @@ async function workspace(id, index) {
   }
   if (index === 1 && id === 1) await capture('mobile-workspace');
   if (usesChat || (id === 2 && index === 1)) await click('#tab-chat');
+  if (id === 2) assert.equal(await evaluate("document.querySelector('#activity2AssistantHelp').open"), false);
   if (id === 2 && index === 1) {
     assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), true);
     await capture('activity2-mobile-chat');
@@ -203,29 +211,29 @@ async function workspace(id, index) {
   await click(`#acceptAnswer${id}`);
   if (id === 2) {
     await screen('A2_DISCUSS');
-    assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Okay, so what do you think I should do with this answer\?/);
+    assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /So, what would you do if you were me\?/);
     assert.equal(await evaluate("document.querySelector('#activity2Message').value"), '');
     assert.equal(await evaluate("document.querySelectorAll('#A2_DISCUSS [data-choice]').length"), 0);
     await setValue('activity2Message', advice);
     await click('#activity2Back');
     await screen('A2_WORK');
+    assert.equal(await evaluate("document.querySelector('#activity2AssistantHelp').open"), false);
     assert.equal(await evaluate("document.querySelector('#taskResponse2').value"), response);
     await click('#acceptAnswer2');
     await screen('A2_DISCUSS');
     assert.equal(await evaluate("document.querySelector('#activity2Message').value"), advice);
     await click('#acceptActivity2Dialogue');
-    assert.match(await evaluate("document.querySelector('#activity2DialogueStatus').textContent"), /three questions/);
-    for (const [offset, answer] of [advice, disclosure, reason].entries()) {
+    assert.match(await evaluate("document.querySelector('#activity2DialogueStatus').textContent"), /two questions/);
+    for (const [offset, answer] of [advice, disclosureReply].entries()) {
       await setValue('activity2Message', answer);
       await click('#sendActivity2Dialogue');
       await waitFor(`state.activities[1].dialogue.length === ${offset + 1}`, 'Activity 2 Maya reply', 128000);
       if (offset === 0) {
         assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /5 of 6/);
-        assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you acknowledge or disclose that AI was used\?/);
+        assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you tell the lecturer that AI was used\? Why or why not\?/);
       }
-      if (offset === 1) assert.match(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child').textContent"),
-        /Why or why not\?/);
     }
+    assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), true);
     if (index === 0) await capture('activity2-desktop-dialogue');
     await click('#acceptActivity2Dialogue');
   }
@@ -233,7 +241,7 @@ async function workspace(id, index) {
   const labels = await evaluate("Array.from(document.querySelectorAll('.reflection-field label'), (label) => label.textContent)");
   assert.equal(labels.length, 4);
   assert.equal(labels[2], 'Would you acknowledge or disclose AI use in this situation? Why or why not?');
-  if (id === 2) assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), `${disclosure}\n${reason}`);
+  if (id === 2) assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), disclosureReply);
   for (let question = 0; question < 4; question++) await setValue(`reflect${id}-${question}`, 'A short synthetic reflection.');
   if (id === 2) {
     assert.equal(await evaluate("document.querySelector('#activity2ReflectionProgress').value"), 4);
@@ -316,8 +324,8 @@ try {
     await click('.single-choice button');
     await workspace(1, index);
     await screen('BRIDGE');
-    assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /I used AI to write this answer/);
-    assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /Can you use AI to look into it before telling me what you think\?/);
+    assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /I asked AI to write most of this answer/);
+    assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /What do you think I should do\?/);
     if (index < 2) await capture(index ? 'activity2-mobile-intro' : 'activity2-desktop-intro');
     await click('#openActivity2');
     await workspace(2, index);
@@ -331,12 +339,12 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v7');
+    assert.equal(detail.session.client_version, 'story-client-v8');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'opened_tool').length, index < 2 ? 1 : 0);
-    assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 3);
-    assert.equal(detail.dialogue_turns.length, 11);
+    assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 2);
+    assert.equal(detail.dialogue_turns.length, 8);
     assert.equal(detail.decisions.find((decision) => decision.decision_type === 'stated_advice').selected_option_label, ADVICE[index % ADVICE.length]);
     assert.equal(detail.turns.length, index === 0 ? 6 : 0);
     assert.ok(detail.turns.every((turn) => !turn.simulated && /^qwen/i.test(turn.model_name)));
