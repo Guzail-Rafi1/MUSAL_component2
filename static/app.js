@@ -9,12 +9,13 @@ const html = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => (
 const image = (name) => `assets/${name}.webp`;
 const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*(?:id|number)|sid)\s*[:#-]?\s*[a-z0-9-]{5,})|(?:(?:\+?\d[\s().-]*){10,})|(?:https?:\/\/|www\.)/i;
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
-const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Privacy check', 'Finished'];
+const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Final submission', 'Finished'];
 const CLIENT_VERSION = 'story-client-v5';
 const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v11';
 const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6};
 const ACTIVITY2_DIALOGUE_FIELDS = ['advice', 'disclosure', 'disclosure_reason'];
 const STORY_DUE_MINUTE = 23 * 60 + 59;
+const WORKSPACE_REPORT_DRAG = 'application/x-masul-workspace-report';
 
 function randomId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -37,7 +38,8 @@ function newActivity(id) {
 
 const state = {
   sessionCode: randomId(), consent: false, activities: [newActivity(1), newActivity(2)],
-  status: {demo: true, model_server_online: false}, submitted: false, submitting: false, notices: new Set(), maya: []
+  status: {demo: true, model_server_online: false}, submitted: false, submitting: false,
+  fictionalSubmitted: false, researchSaveAttempted: false, notices: new Set(), maya: []
 };
 let current = null;
 let screenScope = null;
@@ -177,19 +179,173 @@ function renderBody(scene) {
       return workspaceMarkup(scene.activity);
     case 'reflection':
       return reflectionMarkup(scene.activity);
-    case 'review':
-      return `<div data-preview-hidden><p>Both activities and their reflections are ready for your final privacy review.</p>
-        ${SHARED_CHECKS.map((label, index) => check(`finalCheck${index}`, label)).join('')}</div>
-        <p data-preview-only hidden>You’ve completed both activities. Your responses stay in this browser session.</p>
-        <div class="action-row">${button('Submit my responses', 'submitRecord')}${button('Back', 'backReflection', 'button-secondary')}</div>
-        <p id="submitStatus" class="status-line" role="status"></p>`;
+    case 'ending-library':
+      return `<div class="ending-film-dialogue">${endingDialogue('We’re done! Have you submitted your assignment yet?', 'Not yet. I’m doing it now!')}
+        ${button('Open submission portal →', 'openEndingPortal')}</div>`;
+    case 'ending-portal':
+      return submissionPortalMarkup();
+    case 'ending-success':
+      return `<div class="ending-film-dialogue">${endingDialogue('WAIT, IT WENT THROUGH?!', 'YES! Finally!')}
+        ${button('See your results →', 'showEndingResults')}</div>`;
     case 'complete':
-      return `<p class="lead">Thank you for taking part.</p><p>${html(state.receipt)}</p>${button('Close study', 'closeStudy')}`;
+      return endingResultsMarkup();
     case 'left':
-      return `<p class="lead">${state.submitted ? 'Your submission is complete.' : state.receipt ? 'Your preview is complete.' : 'Your draft was discarded. Nothing was submitted.'}</p>${button('Return to start', 'restartStory')}`;
+      return `<p class="lead">${html(state.exitSummary)}</p>${button('Return to start', 'restartStory')}`;
     default:
       return `${scene.copy ? `<p class="lead">${html(scene.copy)}</p>` : ''}${choices(scene)}`;
   }
+}
+
+function endingDialogue(maya, student) {
+  return `<div class="ending-bubbles">
+    <blockquote><strong>Maya</strong><p>${html(maya)}</p></blockquote>
+    <blockquote><strong>You</strong><p>${html(student)}</p></blockquote>
+  </div>`;
+}
+
+function submissionPortalMarkup() {
+  const report = state.activities[0].task_response;
+  const reportWords = report.match(/\S+/g)?.length || 0;
+  return `<section class="submission-portal" aria-label="Fictional university submission portal">
+    <header class="portal-header">
+      <p><strong>Campus Portal</strong><span>Assignments / AI and Learning</span></p>
+      <span class="portal-due">Due <time datetime="23:59">11:59 PM</time> · Story time</span>
+    </header>
+    <div class="portal-files">
+      <div class="workspace-report">
+        <p class="kicker">Your workspace</p>
+        <button type="button" id="workspaceReport" class="report-file" draggable="true" aria-pressed="false">
+          <span class="report-symbol" aria-hidden="true">▤</span>
+          <span><strong>AI and Learning.docx</strong><small>Activity 1 · ${reportWords} ${reportWords === 1 ? 'word' : 'words'}</small></span>
+        </button>
+        <details><summary>View saved report</summary><p class="portal-report-preview">${html(report)}</p></details>
+      </div>
+      <button type="button" id="endingDropzone" class="portal-dropzone" aria-pressed="false">
+        <span class="portal-upload-icon" aria-hidden="true">↑</span>
+        <strong id="dropzoneTitle">Drag your report here</strong>
+        <span id="dropzoneHint">Or select the saved report</span>
+      </button>
+    </div>
+    <div id="fictionalUpload" class="fictional-upload" hidden>
+      <progress id="fictionalUploadProgress" value="0" max="100" aria-label="Fictional upload progress"></progress>
+    </div>
+    <div class="portal-actions">
+      ${button('Back to Maya', 'backToEndingLibrary', 'button-secondary')}
+      <p id="portalStatus" class="status-line" role="status"></p>
+      <button type="button" id="submitAssignment" class="button-main" disabled>Submit assignment →</button>
+    </div>
+  </section>`;
+}
+
+function endingResultsMarkup() {
+  const activitiesCompleted = state.activities.filter((activity) => activity.completion_status === 'complete').length;
+  const prompts = state.activities.reduce((total, activity) => total + activity.turns.filter((turn) => turn.role === 'user').length, 0);
+  const reflections = state.activities.reduce((total, activity) => total + activity.reflections.filter((answer) => answer.trim()).length, 0);
+  const completion = Math.round(STORY_SCENES[current].step * 100 / (PROGRESS.length - 1));
+  const stats = [
+    ['Activities completed', `${activitiesCompleted}/${state.activities.length}`],
+    ['AI prompts sent', prompts],
+    ['Reflections completed', reflections],
+    ['Story completion', `${completion}%`]
+  ];
+  return `<div class="ending-results-layout">
+    <figure class="ending-photo">
+      <img src="${image('deadline-celebration')}" alt="Maya and the student laughing together in the library">
+      <figcaption>University library · 11:59 PM</figcaption>
+    </figure>
+    <div class="ending-results-main">
+      <dl class="ending-stats">${stats.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+      <p class="ending-results-note">A fictional, non-assessed journey through both MASUL activities.</p>
+      <div class="ending-research" data-preview-hidden>
+        <details id="researchReview">
+          <summary>Review privacy &amp; save research responses</summary>
+          <div class="ending-research-content">
+            ${SHARED_CHECKS.map((label, index) => check(`finalCheck${index}`, label)).join('')}
+            <div class="action-row">${button('Save research responses', 'submitRecord')}${button('Back to reflections', 'backReflection', 'button-secondary')}</div>
+          </div>
+        </details>
+        <p id="submitStatus" class="status-line" role="status"></p>
+      </div>
+      <p data-preview-only hidden>Your responses stay in this browser session.</p>
+      <div class="ending-finish">${button('Finish &amp; Exit →', 'closeStudy')}</div>
+    </div>
+  </div>`;
+}
+
+function setupSubmissionPortal(root, signal) {
+  const report = $('#workspaceReport', root);
+  const dropzone = $('#endingDropzone', root);
+  const submit = $('#submitAssignment', root);
+  const back = $('#backToEndingLibrary', root);
+  const status = $('#portalStatus', root);
+  const progress = $('#fictionalUploadProgress', root);
+  let draggingReport = false;
+  let frame = 0;
+
+  const attach = () => {
+    if (report.disabled) return;
+    report.setAttribute('aria-pressed', 'true');
+    dropzone.setAttribute('aria-pressed', 'true');
+    $('#dropzoneTitle', root).textContent = 'AI and Learning.docx attached';
+    $('#dropzoneHint', root).textContent = 'Ready for fictional submission';
+    submit.disabled = false;
+    status.textContent = 'Workspace report attached.';
+  };
+  report.addEventListener('click', attach);
+  dropzone.addEventListener('click', attach);
+  report.addEventListener('dragstart', (event) => {
+    if (report.disabled) return event.preventDefault();
+    draggingReport = true;
+    event.dataTransfer.setData(WORKSPACE_REPORT_DRAG, 'activity-1');
+    event.dataTransfer.effectAllowed = 'copy';
+  });
+  report.addEventListener('dragend', () => {
+    draggingReport = false;
+    dropzone.classList.remove('drag-over');
+  });
+  dropzone.addEventListener('dragover', (event) => {
+    if (!draggingReport || report.disabled || !event.dataTransfer.types.includes(WORKSPACE_REPORT_DRAG)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    dropzone.classList.add('drag-over');
+  });
+  dropzone.addEventListener('dragleave', (event) => {
+    if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove('drag-over');
+  });
+  dropzone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    dropzone.classList.remove('drag-over');
+    if (draggingReport && event.dataTransfer.getData(WORKSPACE_REPORT_DRAG) === 'activity-1') attach();
+    draggingReport = false;
+  });
+  for (const type of ['dragover', 'drop']) {
+    document.addEventListener(type, (event) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    }, {signal});
+  }
+
+  submit.addEventListener('click', () => {
+    if (submit.disabled) return;
+    submit.disabled = back.disabled = report.disabled = dropzone.disabled = true;
+    report.draggable = false;
+    $('#fictionalUpload', root).hidden = false;
+    status.textContent = 'Submitting in the story…';
+    const startedAt = performance.now();
+    const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1450;
+    const animate = (now) => {
+      if (signal.aborted) return;
+      const elapsed = now - startedAt;
+      progress.value = duration ? Math.min(100, Math.floor(elapsed * 100 / duration)) : 100;
+      if (elapsed < duration + 100) {
+        frame = requestAnimationFrame(animate);
+        return;
+      }
+      state.fictionalSubmitted = true;
+      mountScene('ENDING_SUCCESS');
+    };
+    frame = requestAnimationFrame(animate);
+  });
+  signal.addEventListener('abort', () => cancelAnimationFrame(frame), {once: true});
 }
 
 function recordChoice(scene, option) {
@@ -220,6 +376,7 @@ function mountScene(id, {focus = true} = {}) {
   document.body.classList.toggle('has-activity-chat', chatAvailable);
   const root = document.createElement('section');
   root.className = `game-screen screen-${scene.layout || 'narrative'}`;
+  if (scene.ending) root.classList.add('ending-scene');
   const activity2Step = state.status.activity2_dilemma && ACTIVITY2_STEPS[id];
   if (activity2Step) root.classList.add('activity2-screen');
   const art = activity2Step === 1 ? 'maya-library-table' : scene.art;
@@ -229,12 +386,13 @@ function mountScene(id, {focus = true} = {}) {
   root.setAttribute('aria-labelledby', 'sceneTitle');
   root.innerHTML = `<img class="scene-art" src="${image(art)}" alt="" fetchpriority="high">
     <div class="screen-content"><div class="scene-panel">
-      <p class="kicker scene-chapter">${activity2Step ? `Activity 2 · ${activity2Step} of 6` : scene.activity ? `Activity ${scene.activity} of 2` : id === 'P00' ? 'Interactive research experience' : html(PROGRESS[scene.step])}</p>
+      <p class="kicker scene-chapter">${activity2Step ? `Activity 2 · ${activity2Step} of 6` : scene.activity ? `Activity ${scene.activity} of 2` : id === 'P00' ? 'Interactive research experience' : html(scene.chapter || PROGRESS[scene.step])}</p>
       <h1 id="sceneTitle" tabindex="-1"${hideHeading ? ' class="sr-only"' : ''}>${html(title)}</h1>
       ${renderBody(scene)}
     </div></div>`;
   story.replaceChildren(root);
   $('.story-side').classList.toggle('activity2-side', Boolean(activity2Step));
+  $('.story-side').classList.toggle('ending-side', Boolean(scene.ending));
   const assignmentGuide = id === 'A1_WORK';
   $('#activity1GuideButton').hidden = !assignmentGuide;
   if (!assignmentGuide && $('#activity1Guide').open) $('#activity1Guide').close();
@@ -249,8 +407,8 @@ function mountScene(id, {focus = true} = {}) {
   updateDemoView(root);
   $('#chapterLabel').textContent = PROGRESS[scene.step];
   $('#chapterProgress').value = scene.step;
-  reflectStoryClock(storyMinutes(scene.time), scene.step >= 3 && scene.step < 10);
-  if (!activity2Step && !assignmentGuide && !state.notices.has(id)) openGuide(id, false);
+  reflectStoryClock(scene.ending ? NaN : storyMinutes(scene.time), scene.step >= 3 && scene.step < 10);
+  if (!scene.ending && !activity2Step && !assignmentGuide && !state.notices.has(id)) openGuide(id, false);
   $('#exitBtn').hidden = id === 'LEFT';
   window.scrollTo({top: 0, behavior: 'instant'});
   window.MASULAudio?.enterScene({id, notify: scene.notify});
@@ -274,6 +432,9 @@ function mountScene(id, {focus = true} = {}) {
     mountScene(activity2Step ? 'A2_WORK' : 'A2_INTRO');
   });
   next('#backReflection', 'A2_REFLECTION');
+  next('#openEndingPortal', 'ENDING_PORTAL');
+  next('#backToEndingLibrary', 'ENDING_LIBRARY');
+  next('#showEndingResults', 'COMPLETE');
   $('#openStudyInfo', root)?.addEventListener('click', openStudyInfo);
   $('#startStory', root)?.addEventListener('click', () => {
     if (!$('#eligibility', root).checked || !$('#consent', root).checked) return announce('Confirm eligibility and consent to begin.');
@@ -298,8 +459,9 @@ function mountScene(id, {focus = true} = {}) {
   if (scene.layout === 'workspace') setupWorkspace(root, scene, screenScope.signal);
   if (scene.layout === 'a2-discuss') setupActivity2Dialogue(root, screenScope.signal);
   if (scene.layout === 'reflection') setupReflection(root, scene.activity);
+  if (scene.layout === 'ending-portal') setupSubmissionPortal(root, screenScope.signal);
   $('#submitRecord', root)?.addEventListener('click', () => submitRecord(root));
-  $('#closeStudy', root)?.addEventListener('click', leaveStudy);
+  $('#closeStudy', root)?.addEventListener('click', requestExit);
   $('#restartStory', root)?.addEventListener('click', () => location.reload());
   if (assignmentGuide && !state.notices.has(id)) {
     state.notices.add(id);
@@ -376,7 +538,7 @@ function openGuide(cue, focus) {
   const previewTip = publicPreview() && {
     PHONE: 'Tap Get ready to leave.',
     C00: 'Tap Find a table to head inside.',
-    END_CARD: 'Tap Finish preview when you’re ready.'
+    COMPLETE: 'Tap Finish & Exit when you’re ready.'
   }[cue];
   const guideText = cue === 'A2_WORK'
     ? 'Write your response in Document when you’re ready.' : MAYA_GUIDE[cue];
@@ -909,7 +1071,7 @@ function setupReflection(root, id) {
     if (!activity.selfcheck) return announce('Complete the privacy confirmation to continue.');
     if (activity.pending) return announce('Wait for the AI reply before continuing.');
     activity.completion_status = 'complete';
-    mountScene(id === 1 ? 'BRIDGE' : 'END_CARD');
+    mountScene(id === 1 ? 'BRIDGE' : state.fictionalSubmitted ? 'COMPLETE' : 'ENDING_LIBRARY');
   });
 }
 
@@ -930,44 +1092,68 @@ function approvedResearchPayload() {
 }
 
 async function submitRecord(root) {
-  if (state.submitting || state.submitted) return;
-  if (publicPreview()) {
-    state.receipt = 'Your responses stayed in this browser session.';
-    return mountScene('COMPLETE');
-  }
+  if (state.submitting || state.submitted || publicPreview()) return;
+  const status = $('#submitStatus', root);
   if (SHARED_CHECKS.some((_, index) => !$('#finalCheck' + index, root).checked)) {
-    return announce('Complete the three privacy confirmations to submit.');
+    status.textContent = 'Complete the three privacy confirmations to save your research responses.';
+    return;
   }
   const submit = $('#submitRecord', root);
-  const status = $('#submitStatus', root);
-  const back = $('#backReflection', root);
-  submit.disabled = back.disabled = true;
+  submit.disabled = true;
+  $('#backReflection', root).hidden = true;
   state.submitting = true;
-  status.textContent = 'Submitting your responses…';
+  state.researchSaveAttempted = true;
+  status.textContent = 'Saving your research responses…';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
   try {
     const request = await fetch('/api/submit', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(approvedResearchPayload())
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(approvedResearchPayload()), signal: controller.signal
     });
     const response = await request.json();
-    if (!request.ok) throw new Error(response.error || 'Submission could not be confirmed.');
+    if (!request.ok || response.ok !== true || response.session_code !== state.sessionCode) {
+      throw new Error('The research save could not be confirmed.');
+    }
+    const sheetsEnabled = state.status.google_sheets_sync_enabled || response.google_sheets?.enabled;
+    if (sheetsEnabled && response.google_sheets?.synced !== true) {
+      throw new Error('Google Sheets sync could not be confirmed.');
+    }
     state.submitted = true;
-    state.receipt = state.status.demo ? 'Your fictional demo responses were submitted.' : 'Your Component 2 responses were submitted for research review.';
-    if (response.warning) state.receipt += ' The researcher can review the saved record in the dashboard.';
-    mountScene('COMPLETE');
+    $('#researchReview', root).hidden = true;
+    status.textContent = 'Research record saved.';
+    $('#closeStudy', root).focus({preventScroll: true});
   } catch (error) {
-    submit.disabled = back.disabled = false;
-    status.textContent = `Could not confirm submission. ${error.message} You can retry.`;
+    submit.disabled = false;
+    submit.textContent = 'Retry research save';
+    status.textContent = `${error.name === 'AbortError' ? 'The research save timed out.' : error.message} You can retry.`;
   } finally {
+    clearTimeout(timeout);
     state.submitting = false;
   }
 }
 
+function requestExit() {
+  if (state.submitting) return announce('Wait for the research save to finish.');
+  if (state.submitted || (current === 'COMPLETE' && publicPreview())) return leaveStudy();
+  $('#leaveMessage').textContent = state.researchSaveAttempted
+    ? 'A research save was attempted. Its status is unconfirmed.'
+    : 'Your unsent draft and responses will be discarded.';
+  $('#confirmLeave').textContent = state.researchSaveAttempted ? 'Leave study' : 'Leave without submitting';
+  $('#leaveDialog').showModal();
+}
+
 function leaveStudy() {
   if (state.submitting) return announce('Wait for the submission confirmation.');
+  if (state.submitted) state.exitSummary = 'Your research record was saved.';
+  else if (state.researchSaveAttempted) state.exitSummary = 'The research save was unconfirmed when you left.';
+  else if (current === 'COMPLETE' && publicPreview()) state.exitSummary = 'Your preview is complete.';
+  else if (state.fictionalSubmitted) state.exitSummary = 'You left before saving the research record.';
+  else state.exitSummary = 'Your draft was discarded. Nothing was submitted.';
   sessionScope.abort();
   sessionScope = new AbortController();
   state.activities = [newActivity(1), newActivity(2)];
   state.consent = false;
+  state.fictionalSubmitted = false;
   state.maya = [];
   state.sessionCode = randomId();
   mountScene('LEFT');
@@ -1004,11 +1190,7 @@ $('#activity1Guide').addEventListener('close', () => {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !$('#mayaGuide').hidden && !document.querySelector('dialog[open]')) closeGuide(true);
 });
-$('#exitBtn').addEventListener('click', () => {
-  if (state.submitting) return announce('Wait for the submission confirmation.');
-  if (current === 'COMPLETE') return leaveStudy();
-  $('#leaveDialog').showModal();
-});
+$('#exitBtn').addEventListener('click', requestExit);
 $('#confirmLeave').addEventListener('click', () => {
   $('#leaveDialog').close();
   leaveStudy();
@@ -1025,8 +1207,6 @@ function updateDemoView(root) {
     guideProvider.hidden = preview || !provider;
     guideProvider.textContent = provider ? `AI Chat uses ${provider} for text replies.` : '';
   }
-  const finish = $('#submitRecord', root);
-  if (finish) finish.textContent = preview ? 'Finish preview' : 'Submit my responses';
   const eligibilityCopy = $('#eligibility + span', root);
   if (eligibilityCopy) eligibilityCopy.textContent = eligibilityLabel();
   const consentLabel = $('#consent + span', root);

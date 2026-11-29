@@ -47,10 +47,10 @@
     if (id === 'M01') return 'cafe';
     if (/^T0[0-2]$/.test(id)) return 'campus';
     if (id === 'C00') return 'deadline';
-    if (id === 'C10') return 'library';
-    if (/^(A[12]_(WORK|REFLECTION)|A2_(INTRO|DISCUSS)|END_CARD)$/.test(id)) return 'assignment';
+    if (id === 'C10' || id === 'ENDING_LIBRARY') return 'library';
+    if (/^(A[12]_(WORK|REFLECTION)|A2_(INTRO|DISCUSS)|ENDING_PORTAL)$/.test(id)) return 'assignment';
     if (id === 'BRIDGE') return 'night';
-    if (id === 'COMPLETE') return 'closing';
+    if (id === 'ENDING_SUCCESS' || id === 'COMPLETE') return 'closing';
     return 'silent';
   }
 

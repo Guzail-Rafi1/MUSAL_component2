@@ -76,10 +76,10 @@ test('the complete screenplay maps to expressive cues and choice-neutral soundsc
     cafe: ['M01'],
     campus: ['T00', 'T01', 'T02'],
     deadline: ['C00'],
-    library: ['C10'],
-    assignment: ['A1_WORK', 'A1_REFLECTION', 'A2_INTRO', 'A2_WORK', 'A2_DISCUSS', 'A2_REFLECTION', 'END_CARD'],
+    library: ['C10', 'ENDING_LIBRARY'],
+    assignment: ['A1_WORK', 'A1_REFLECTION', 'A2_INTRO', 'A2_WORK', 'A2_DISCUSS', 'A2_REFLECTION', 'ENDING_PORTAL'],
     night: ['BRIDGE'],
-    closing: ['COMPLETE'],
+    closing: ['ENDING_SUCCESS', 'COMPLETE'],
     silent: ['LEFT']
   };
   for (const [expected, ids] of Object.entries(scenes)) {

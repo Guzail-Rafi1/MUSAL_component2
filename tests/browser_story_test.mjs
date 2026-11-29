@@ -391,6 +391,96 @@ async function workspace(id, index) {
   await click(`#reflectDone${id}`);
 }
 
+async function finishStory(index) {
+  await screen('ENDING_LIBRARY');
+  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), '11:58 PM');
+  assert.match(await evaluate("document.querySelector('.ending-bubbles').textContent"), /submitted your assignment yet/);
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.researchSaveRequests = 0;
+    window.fetch = (...args) => {
+      if (args[0] !== '/api/submit') return original(...args);
+      if (++window.researchSaveRequests === 1 && ${index < 2}) {
+        const data = JSON.parse(args[1].body);
+        return Promise.resolve(${index === 0
+          ? 'Response.json({ok: true, session_code: data.session_code, google_sheets: {enabled: true, synced: false}})'
+          : "Response.json({ok: false}, {status: 503})"});
+      }
+      return original(...args);
+    };
+  })()`);
+  if (index === 0) await capture('ending-library-desktop');
+  if (index === 2) await command('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+  await click('#openEndingPortal');
+  await screen('ENDING_PORTAL');
+  assert.equal(await evaluate("document.querySelector('#ENDING_PORTAL input[type=file]')"), null);
+  assert.equal(await evaluate("document.querySelector('#submitAssignment').disabled"), true);
+  assert.match(await evaluate("document.querySelector('.portal-report-preview').textContent"), /Fictional work for activity 1/);
+  if (index === 0) {
+    assert.equal(await evaluate(`(() => {
+      const zone = document.querySelector('#endingDropzone');
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['synthetic'], 'external.txt'));
+      return !zone.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles: true, cancelable: true}));
+    })()`), true);
+    assert.equal(await evaluate("document.querySelector('#submitAssignment').disabled"), true);
+    await evaluate(`(() => {
+      const dataTransfer = new DataTransfer();
+      const report = document.querySelector('#workspaceReport');
+      const zone = document.querySelector('#endingDropzone');
+      report.dispatchEvent(new DragEvent('dragstart', {dataTransfer, bubbles: true, cancelable: true}));
+      zone.dispatchEvent(new DragEvent('dragover', {dataTransfer, bubbles: true, cancelable: true}));
+      zone.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles: true, cancelable: true}));
+      report.dispatchEvent(new DragEvent('dragend', {dataTransfer, bubbles: true}));
+    })()`);
+    await capture('ending-portal-desktop');
+  } else {
+    await click(index === 1 ? '#endingDropzone' : '#workspaceReport');
+    if (index === 1) await capture('ending-portal-mobile');
+  }
+  assert.equal(await evaluate("document.querySelector('#endingDropzone').getAttribute('aria-pressed')"), 'true');
+  await click('#submitAssignment');
+  assert.equal(await evaluate("document.querySelector('#fictionalUpload').hidden"), false);
+  await screen('ENDING_SUCCESS');
+  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Submission Successful');
+  assert.match(await evaluate("document.querySelector('.ending-bubbles').textContent"), /WAIT, IT WENT THROUGH\?!/);
+  assert.equal(await evaluate('window.MASULAudio.getSnapshot().currentProfile'), 'closing');
+  assert.equal(await evaluate('window.researchSaveRequests'), 0);
+  if (index === 0) await capture('ending-success-desktop');
+  await click('#showEndingResults');
+  await screen('COMPLETE');
+  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Deadline Survived!');
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.ending-stats dd'), node => node.textContent)"),
+    ['2/2', index === 0 ? '3' : '0', '8', '100%']);
+  assert.equal(await evaluate("document.querySelector('#submitStatus').textContent"), '');
+  assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);
+  assert.equal(await evaluate('window.researchSaveRequests'), 0);
+  if (index < 2) await capture(index === 0 ? 'ending-results-desktop' : 'ending-results-mobile');
+
+  await click('#researchReview summary');
+  await click('#submitRecord');
+  assert.match(await evaluate("document.querySelector('#submitStatus').textContent"), /privacy confirmations/);
+  assert.equal(await evaluate('window.researchSaveRequests'), 0);
+  const sessionCode = await evaluate('approvedResearchPayload().session_code');
+  await check('finalCheck0', 'finalCheck1', 'finalCheck2');
+  await click('#submitRecord');
+  if (index < 2) {
+    await waitFor("document.querySelector('#submitRecord').textContent === 'Retry research save'", 'research retry');
+    assert.equal(await evaluate('state.submitted'), false);
+    assert.match(await evaluate("document.querySelector('#submitStatus').textContent"), /could not be confirmed/);
+    if (index === 0) assert.match(await evaluate("document.querySelector('#submitStatus').textContent"), /Google Sheets/);
+    await click('#closeStudy');
+    assert.equal(await evaluate("document.querySelector('#leaveDialog').open"), true);
+    assert.match(await evaluate("document.querySelector('#leaveMessage').textContent"), /unconfirmed/);
+    await click('#leaveDialog button[autofocus]');
+    await click('#submitRecord');
+  }
+  await waitFor('state.submitted', 'confirmed research save', 65000);
+  assert.equal(await evaluate("document.querySelector('#submitStatus').textContent"), 'Research record saved.');
+  assert.equal(await evaluate('window.researchSaveRequests'), index < 2 ? 2 : 1);
+  return sessionCode;
+}
+
 try {
   await command('Page.enable');
   await command('Runtime.enable');
@@ -480,14 +570,7 @@ try {
     if (index < 2) await capture(index ? 'activity2-mobile-intro' : 'activity2-desktop-intro');
     await click('#openActivity2');
     await workspace(2, index);
-    await screen('END_CARD');
-    await click('#submitRecord');
-    assert.equal(await evaluate("document.querySelector('#END_CARD') !== null"), true);
-    const sessionCode = await evaluate('approvedResearchPayload().session_code');
-    await check('finalCheck0', 'finalCheck1', 'finalCheck2');
-    await click('#submitRecord');
-    await screen('COMPLETE');
-    assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);
+    const sessionCode = await finishStory(index);
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL).then((response) => response.json());
@@ -509,15 +592,15 @@ try {
     assert.ok(detail.turns.every((turn) => !turn.simulated && /^qwen/i.test(turn.model_name)));
     assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 1 : 0);
     assert.equal(detail.turns.some((turn) => turn.document_context), index === 0);
-    assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint/i);
+    assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint|fictionalSubmitted|AI and Learning\.docx/i);
     assert.equal(detail.reflections.length, 8);
     assert.deepEqual(detail.summaries.map((summary) => summary.ai_use_requirement_status),
       [index === 0 ? 'optional_used' : 'not_required_not_used', index === 0 ? 'optional_used' : 'not_required_not_used']);
     await click('#closeStudy');
     await screen('LEFT');
-    assert.match(await evaluate("document.querySelector('#LEFT').textContent"), /Your submission is complete/);
+    assert.match(await evaluate("document.querySelector('#LEFT').textContent"), /Your research record was saved/);
     const academicChat = ['academic AI chat', 'AI tab opened without a prompt', 'AI tab unopened'][Math.min(index, 2)];
-    console.log(`PASS branch ${index + 1}, ${academicChat}, Maya dialogue, eight reflections, privacy and submission`);
+    console.log(`PASS branch ${index + 1}, ${academicChat}, Maya dialogue, eight reflections, fictional ending and confirmed research save`);
   }
   await navigate(390, 844);
   await click('#openConsent');

@@ -35,6 +35,8 @@ For a synthetic demo on Render, a private link enables live OpenAI chat and subm
 
 **Ask AI** opens the current activity’s workspace chat from anywhere in that activity, including its reflection screen. Both views share the message draft and transcript. The submitted exchange is recorded once under the corresponding activity.
 
+After both reflections, the fictional campus portal accepts the Activity 1 report from the workspace. The simulation stays in the browser. On **Deadline Survived!**, participants can review privacy and choose **Save research responses**. When Google Sheets sync is configured, the page confirms the research save after the backend confirms that sync. An unconfirmed save can be retried with the same session.
+
 Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. Maya discusses the participant’s advice, disclosure choice and reasoning. Clarification questions keep the conversation open, and reflection becomes available once those three points are covered. Written answers are available in the public preview and when live dialogue is unavailable. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. `03_Decisions` links only stated answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
 
 Research summary generation is disabled by default pending approval. Once the PI has approved local Qwen processing, enable it before starting the server:

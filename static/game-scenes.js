@@ -63,8 +63,10 @@ const MAYA_GUIDE = {
   A2_WORK: 'Open the draft, take notes, or ask the AI assistant.',
   A2_DISCUSS: 'Explain your choice to Maya, or go back to your notes.',
   A2_REFLECTION: 'Answer the four questions about Activity 2.',
-  END_CARD: 'Review the three privacy confirmations before you submit.',
-  COMPLETE: 'Tap Close study when you’re done.',
+  ENDING_LIBRARY: 'Open the fictional assignment portal when you’re ready.',
+  ENDING_PORTAL: 'Select the report from your workspace, then submit it in the story.',
+  ENDING_SUCCESS: 'Continue to see your session results.',
+  COMPLETE: 'Review your session results and privacy confirmations before saving your research responses.',
   LEFT: 'Tap Return to start if you want to begin again.'
 };
 
@@ -100,7 +102,9 @@ const STORY_SCENES = {
   A2_WORK: {art: 'library', time: '15:05', step: 7, title: ACTIVITIES[2].name, layout: 'workspace', activity: 2},
   A2_DISCUSS: {art: 'library', time: '18:50', step: 7, title: 'Talk it through with Maya', layout: 'a2-discuss', activity: 2},
   A2_REFLECTION: {art: 'revision', time: '19:20', step: 8, title: 'Activity 2 reflection', layout: 'reflection', activity: 2},
-  END_CARD: {art: 'finale', time: '23:35', step: 9, title: 'Before you finish', layout: 'review'},
-  COMPLETE: {art: 'finale', time: '23:59', step: 10, title: 'That’s a wrap.', layout: 'complete'},
+  ENDING_LIBRARY: {art: 'deadline-library', time: '23:58', step: 9, chapter: 'University library', title: '11:58 PM', layout: 'ending-library', ending: true},
+  ENDING_PORTAL: {art: 'deadline-library', time: '23:58', step: 9, chapter: 'Campus portal · Fictional', title: 'Assignment submission', layout: 'ending-portal', ending: true},
+  ENDING_SUCCESS: {art: 'deadline-celebration', time: '23:59', step: 9, chapter: 'Fictional submission · 11:59 PM', title: 'Submission Successful', layout: 'ending-success', ending: true},
+  COMPLETE: {art: 'deadline-library', time: '23:59', step: 10, chapter: 'End of the story', title: 'Deadline Survived!', layout: 'complete', ending: true},
   LEFT: {art: 'finale', time: '', step: 10, title: 'You left the study.', layout: 'left'}
 };
