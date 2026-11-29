@@ -20,12 +20,15 @@ const ACTIVITIES = {
   }
 };
 
+const FICTIONAL_ANSWER_OPENING = 'Generative AI can support university learning by providing immediate explanations, personalised feedback and rapid access to information.';
+
 const fictionalAnswer = (mayaDraft = false, excerpt = false) => `<article class="sample-answer" aria-label="Fictional AI-generated answer">
-  ${excerpt ? '<h3>Excerpt from Maya’s draft</h3>' : `<p class="kicker">${mayaDraft ? 'Maya’s fictional draft' : 'Fictional sample'}</p><h3>AI-generated answer</h3>`}
-  <p>Generative AI can support university learning by providing immediate explanations, personalised feedback and rapid access to information. It may also help students organise ideas and improve the clarity of written work.</p>
-  <p>${excerpt ? '' : 'However, effective use depends on students checking important claims and remaining responsible for their final decisions. '}A source supplied by the AI states that students using automated feedback show stronger engagement and academic performance.</p>
-  <p class="sample-reference"><strong>Unverified reference supplied by the fictional AI</strong><br>Hale, R. &amp; Noor, S. (2023). “Automated feedback and student achievement.” <em>International Journal of Digital Learning, 14</em>(2), 41–58.</p>
-  <p>The claim and reference have not been independently checked.</p>
+  ${excerpt ? `<h3>Excerpt from Maya’s answer</h3><p>${FICTIONAL_ANSWER_OPENING}</p>` : `
+    ${mayaDraft ? '' : '<p class="kicker">Fictional sample</p><h3>AI-generated answer</h3>'}
+    <p>${FICTIONAL_ANSWER_OPENING} It may also help students organise ideas and improve the clarity of written work.</p>
+    <p>However, effective use depends on students checking important claims and remaining responsible for their final decisions. A source supplied by the AI states that students using automated feedback show stronger engagement and academic performance.</p>
+    <p class="sample-reference"><strong>Unverified reference supplied by the fictional AI</strong><br>Hale, R. &amp; Noor, S. (2023). “Automated feedback and student achievement.” <em>International Journal of Digital Learning, 14</em>(2), 41–58.</p>
+    <p>The claim and reference have not been independently checked.</p>`}
 </article>`;
 
 const STUDY_RULES = [
@@ -57,8 +60,6 @@ const MAYA_GUIDE = {
   A1_REFLECTION: 'Answer the four questions in your own words.',
   BRIDGE: 'See what Maya wants to show you.',
   A2_INTRO: 'Read the scenario and choose where to start.',
-  A2_REVEAL: 'Read the draft Maya turns toward you.',
-  A2_PATH: 'Pick a starting point. You can switch tools in the workspace.',
   A2_WORK: 'Open the draft, take notes, or ask the AI assistant.',
   A2_DISCUSS: 'Explain your choice to Maya, or go back to your notes.',
   A2_REFLECTION: 'Answer the four questions about Activity 2.',
@@ -69,12 +70,6 @@ const MAYA_GUIDE = {
 
 const choice = (label, to, extra = {}) => ({label, to, ...extra});
 
-const ACTIVITY2_APPROACHES = [
-  choice('Check the information', 'A2_WORK', {research: 'check_information', tab: 'brief', icon: '⌕', detail: 'Look at the claims and reference details.'}),
-  choice('Ask the AI for an explanation', 'A2_WORK', {research: 'ask_ai_questions', tab: 'chat', icon: '⋯', detail: 'Open the assistant and ask your own questions.'}),
-  choice('Edit or improve the answer', 'A2_WORK', {research: 'edit_answer', tab: 'document', icon: '✎', detail: 'Use your notes to explore what you might change.'}),
-  choice('Consider using it as is', 'A2_WORK', {research: 'consider_use', tab: 'brief', icon: '✓', detail: 'Look at the draft as Maya received it.'})
-];
 
 const STORY_SCENES = {
   P00: {art: 'campus', time: '07:30', step: 0, title: 'Spend a day as a university student.', layout: 'home'},
@@ -102,8 +97,6 @@ const STORY_SCENES = {
     choice('Edit the answer', 'A2_WORK', {research: 'edit_answer', tab: 'document'}),
     choice('Consider using it', 'A2_WORK', {research: 'consider_use', tab: 'brief'})
   ]},
-  A2_REVEAL: {art: 'library', time: '14:25', step: 7, title: 'Maya’s AI-generated answer', layout: 'a2-reveal', activity: 2},
-  A2_PATH: {art: 'library', time: '14:35', step: 7, title: 'What would you like to do first?', layout: 'a2-path', activity: 2, options: ACTIVITY2_APPROACHES},
   A2_WORK: {art: 'library', time: '15:05', step: 7, title: ACTIVITIES[2].name, layout: 'workspace', activity: 2},
   A2_DISCUSS: {art: 'library', time: '18:50', step: 7, title: 'Talk it through with Maya', layout: 'a2-discuss', activity: 2},
   A2_REFLECTION: {art: 'revision', time: '19:20', step: 8, title: 'Activity 2 reflection', layout: 'reflection', activity: 2},

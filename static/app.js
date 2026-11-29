@@ -10,8 +10,8 @@ const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
 const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Privacy check', 'Finished'];
 const CLIENT_VERSION = 'story-client-v5';
-const DIALOGUE_CLIENT_VERSION = 'story-client-v6';
-const ACTIVITY2_STEPS = {BRIDGE: 1, A2_REVEAL: 2, A2_PATH: 3, A2_WORK: 4, A2_DISCUSS: 5, A2_REFLECTION: 6};
+const INVESTIGATION_CLIENT_VERSION = 'story-client-v7';
+const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6};
 const STORY_DUE_MINUTE = 23 * 60 + 59;
 
 function randomId() {
@@ -98,9 +98,11 @@ function phoneMarkup(scene) {
   if (scene.layout === 'alarm') return `<div class="game-phone alarm-phone">${status}
     <div class="alarm-body"><span aria-hidden="true">◴</span><time>${scene.time}</time><p>Alarm ringing</p></div>
     ${button('Stop alarm', 'stopAlarm')}</div>`;
-  if (scene.layout === 'bridge' && state.status.activity2_dialogue) return `<div class="activity2-opening-scene">
-    ${activity2Bubble('Maya', 'I finished too. Could you take a look? There’s something I’m unsure about.')}
-    ${button('Sure, what’s up? →', 'openActivity2')}</div>`;
+  if (scene.layout === 'bridge' && state.status.activity2_investigation) return `<div class="activity2-opening-scene">
+    ${activity2Bubble('Maya', state.status.activity2_investigation.opening)}
+    ${fictionalAnswer(true, true)}
+    ${activity2Bubble('Maya', state.status.activity2_investigation.request)}
+    ${button('Open AI workspace →', 'openActivity2')}</div>`;
   if (scene.layout === 'bridge') return `<div class="game-phone lock-phone">${status}
     <time>${scene.time}</time><p>Campus · Later that day</p>
     <div class="phone-notification">${avatar()}<div><strong>Maya</strong><p>There’s one more scenario I want you to see.</p></div></div>
@@ -147,7 +149,7 @@ function renderBody(scene) {
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
         <p class="small-note" data-external-demo-notice hidden>In this private demo, chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
-        <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table, your option selections and whether you opened the AI chat tab.</p>
+        <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
         <p class="small-note" data-preview-only hidden>Your responses stay in this browser session. Live chat and submissions are available through the private demo link.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
         ${check('eligibility', eligibilityLabel())}
@@ -165,17 +167,6 @@ function renderBody(scene) {
       return `<p class="assignment-lead">${html(ACTIVITIES[scene.activity].brief)}</p>
         ${scene.activity === 2 ? fictionalAnswer() : ''}${protocolCard(scene.activity)}
         <p class="small-note">Choose where you want to start. You can switch tools at any time.${state.status.approved_storage_enabled ? ' Both activities include a live AI exchange.' : ' AI chat is optional in this demo.'}</p>${choices(scene)}`;
-    case 'a2-reveal':
-      return `${activity2Bubble('Maya', state.status.activity2_dialogue.opening)}
-        ${fictionalAnswer(true, true)}${activity2Bubble('Maya', state.status.activity2_dialogue.advice)}
-        <div class="action-row activity2-actions">${button('Choose how to proceed →', 'activity2Next')}${button('Back', 'activity2Back', 'button-secondary')}</div>`;
-    case 'a2-path':
-      return `<div class="activity2-choice-list">${scene.options.map((option, index) => `
-        <button type="button" class="choice-card activity2-choice" data-choice="${index}">
-          <span class="activity2-icon" aria-hidden="true">${html(option.icon)}</span>
-          <span><strong>${html(option.label)}</strong><small>${html(option.detail)}</small></span>
-        </button>`).join('')}</div>
-        <div class="action-row activity2-actions">${button('Go to workspace →', 'activity2Next')}${button('Back to draft', 'activity2Back', 'button-secondary')}</div>`;
     case 'a2-discuss':
       return activity2DialogueMarkup();
     case 'workspace':
@@ -221,10 +212,10 @@ function mountScene(id, {focus = true} = {}) {
   current = id;
   const root = document.createElement('section');
   root.className = `game-screen screen-${scene.layout || 'narrative'}`;
-  const activity2Step = state.status.activity2_dialogue && ACTIVITY2_STEPS[id];
+  const activity2Step = state.status.activity2_investigation && ACTIVITY2_STEPS[id];
   if (activity2Step) root.classList.add('activity2-screen');
   const art = activity2Step === 1 ? 'maya-library-table' : scene.art;
-  const title = activity2Step === 1 ? 'Maya wants your advice' : activity2Step === 4 ? 'Work on the dilemma' : scene.title;
+  const title = activity2Step === 1 ? 'Maya shows you her answer' : activity2Step === 2 ? 'Look into Maya’s answer' : scene.title;
   root.id = id;
   root.setAttribute('aria-labelledby', 'sceneTitle');
   root.innerHTML = `<img class="scene-art" src="${image(art)}" alt="" fetchpriority="high">
@@ -235,6 +226,9 @@ function mountScene(id, {focus = true} = {}) {
     </div></div>`;
   story.replaceChildren(root);
   $('.story-side').classList.toggle('activity2-side', Boolean(activity2Step));
+  const helpLabel = activity2Step === 2 ? 'Optional Activity 2 help' : 'Story guide';
+  $('#mayaHelp').setAttribute('aria-label', helpLabel);
+  $('#mayaHelp').title = helpLabel;
   updateDemoView(root);
   $('#chapterLabel').textContent = PROGRESS[scene.step];
   $('#chapterProgress').value = scene.step;
@@ -258,18 +252,10 @@ function mountScene(id, {focus = true} = {}) {
   next('#backHome', 'P00');
   next('#stopAlarm', 'PHONE');
   next('#getReady', 'M00');
-  next('#openActivity2', activity2Step ? 'A2_REVEAL' : 'A2_INTRO');
-  if (id === 'A2_REVEAL') {
-    next('#activity2Next', 'A2_PATH');
-    next('#activity2Back', 'BRIDGE');
-  }
-  if (id === 'A2_PATH') {
-    next('#activity2Back', 'A2_REVEAL');
-    $('#activity2Next', root).addEventListener('click', () => {
-      state.activities[1].tab = 'document';
-      mountScene('A2_WORK');
-    });
-  }
+  $('#openActivity2', root)?.addEventListener('click', () => {
+    if (activity2Step) state.activities[1].tab = 'chat';
+    mountScene(activity2Step ? 'A2_WORK' : 'A2_INTRO');
+  });
   next('#backReflection', 'A2_REFLECTION');
   $('#openStudyInfo', root)?.addEventListener('click', openStudyInfo);
   $('#startStory', root)?.addEventListener('click', () => {
@@ -362,9 +348,13 @@ function openGuide(cue, focus) {
     C00: 'Tap Find a table to head inside.',
     END_CARD: 'Tap Finish preview when you’re ready.'
   }[cue];
-  const guideText = cue === 'A2_WORK' && !state.status.activity2_dialogue
+  const taskHelp = cue === 'A2_WORK' && state.status.activity2_investigation;
+  const guideText = cue === 'A2_WORK' && !taskHelp
     ? 'Write your response in Document when you’re ready.' : MAYA_GUIDE[cue];
-  $('#mayaGuideText').textContent = previewTip || guideText;
+  $('#mayaGuideTitle').textContent = taskHelp ? 'Activity 2 · 3 of 6 · Optional help' : 'Story guide';
+  $('#mayaGuideText').textContent = taskHelp
+    ? 'Your task is to help Maya decide what to do with the AI-generated answer. You can investigate its accuracy, references and whether using it would be acceptable.'
+    : previewTip || guideText;
   guide.hidden = false;
   $('#mayaHelp').setAttribute('aria-expanded', 'true');
   if (focus) $('#dismissGuide').focus();
@@ -385,6 +375,7 @@ function activity2Bubble(speaker, text) {
 function activity2DialogueMarkup() {
   return `<div class="activity2-conversation">
     <div id="activity2DialogueLog" class="activity2-thread" role="log" aria-label="Activity 2 conversation with Maya" tabindex="0"></div>
+    <p id="activity2AdviceOptions" class="small-note">You can suggest checking the information before submitting, asking AI to explain, editing the answer before submitting, or keeping it as it is.</p>
     <form id="activity2DialogueForm" class="chat-compose">
       <label class="sr-only" for="activity2Message">Reply to Maya</label>
       <textarea id="activity2Message" rows="2" maxlength="2000" placeholder="Reply to Maya…" required></textarea>
@@ -400,7 +391,7 @@ function setupActivity2Dialogue(root, signal) {
   const form = $('#activity2DialogueForm', root);
   const input = $('#activity2Message', root);
   const status = $('#activity2DialogueStatus', root);
-  input.value = activity.dialogueDraft ?? (activity.dialogue.length ? '' : activity.task_response.slice(0, 2000));
+  input.value = activity.dialogueDraft || '';
   input.addEventListener('input', () => { activity.dialogueDraft = input.value; });
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -431,7 +422,8 @@ function setupActivity2Dialogue(root, signal) {
 
 function renderActivity2Dialogue(activity, root) {
   const log = $('#activity2DialogueLog', root);
-  const messages = [activity2Bubble('Maya', state.status.activity2_dialogue.advice)];
+  const prompts = state.status.activity2_investigation;
+  const messages = [activity2Bubble('Maya', prompts.advice)];
   for (const exchange of activity.dialogue) {
     messages.push(activity2Bubble('You', exchange.answer));
     if (exchange.reply) messages.push(activity2Bubble('Maya', exchange.reply));
@@ -439,7 +431,14 @@ function renderActivity2Dialogue(activity, root) {
   }
   log.innerHTML = messages.join('');
   if (activity.dialogue.length) log.scrollTop = log.scrollHeight;
-  $('#activity2DialogueForm', root).hidden = activity.dialogue.length >= (publicPreview() ? 3 : state.status.activity2_dialogue.max_replies);
+  const disclosure = activity.dialogue.length > 0;
+  $('.scene-chapter', root).textContent = `Activity 2 · ${disclosure ? 5 : 4} of 6`;
+  if (disclosure) $('#sceneTitle', root).textContent = 'Disclosure and reasoning';
+  $('#activity2AdviceOptions', root).hidden = disclosure;
+  const input = $('#activity2Message', root);
+  if (disclosure) input.removeAttribute('aria-describedby');
+  else input.setAttribute('aria-describedby', 'activity2AdviceOptions');
+  $('#activity2DialogueForm', root).hidden = activity.dialogue.length >= (publicPreview() ? 3 : prompts.max_replies);
 }
 
 async function sendActivity2Dialogue(activity, root, signal) {
@@ -460,17 +459,16 @@ async function sendActivity2Dialogue(activity, root, signal) {
   try {
     let result;
     if (preview) {
-      const prompts = state.status.activity2_dialogue;
-      const stance = /^yes(?=$|[,.!?]|\s+(?:I|because)\b)/i.test(answer) ? 'yes'
-        : /^no(?=$|[,.!?]|\s+(?:I|because)\b)/i.test(answer) ? 'no' : 'unclear';
-      result = {answer, reply: '', next_prompt: step === 1 ? prompts.disclosure : step === 2 ? prompts[`why_${stance}`] : ''};
+      const prompts = state.status.activity2_investigation;
+      result = {answer, reply: '', next_prompt: step === 1 ? prompts.disclosure : step === 2 ? prompts.why : ''};
     } else {
       const history = activity.dialogue.flatMap((turn) => [
         {role: 'user', content: turn.answer}, {role: 'assistant', content: turn.reply}
       ]);
       const response = await fetch('/api/activity2/maya', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
-        body: JSON.stringify({session_code: state.sessionCode, conversation_id: activity.conversation_id, step, answer, history})
+        body: JSON.stringify({session_code: state.sessionCode, conversation_id: activity.conversation_id,
+          client_version: INVESTIGATION_CLIENT_VERSION, step, answer, history})
       });
       result = await response.json();
       if (signal.aborted) return;
@@ -497,9 +495,14 @@ async function sendActivity2Dialogue(activity, root, signal) {
 
 function workspaceMarkup(id) {
   const activity = state.activities[id - 1];
-  const dilemma = id === 2 && state.status.activity2_dialogue;
-  const tools = dilemma ? {document: 'Notes', chat: 'AI assistant', brief: 'Maya’s draft', resources: 'Resources'} : TABS;
+  const dilemma = id === 2 && state.status.activity2_investigation;
+  const tools = dilemma ? {chat: 'AI assistant', brief: 'Maya’s answer', document: 'Notes', resources: 'Resources'} : TABS;
   const tabs = Object.entries(tools).map(([key, label]) => `<button type="button" role="tab" id="tab-${key}" aria-selected="false" aria-controls="panel-${key}" data-tab="${key}" tabindex="-1">${label}</button>`).join('');
+  const briefPanel = `<section id="panel-brief" role="tabpanel" aria-labelledby="tab-brief" tabindex="0" hidden>
+    <h2 id="briefTitle${id}">${dilemma ? 'Maya’s answer' : 'Assignment brief'}</h2>
+    ${dilemma ? '' : `<p class="assignment-lead">${html(ACTIVITIES[id].brief)}</p>`}
+    ${id === 2 ? fictionalAnswer(dilemma) : ''}${dilemma ? '' : protocolCard(id)}
+  </section>`;
   const documentPanel = `<section id="panel-document" role="tabpanel" aria-labelledby="tab-document" hidden>
     <div class="panel-title"><h2 id="documentTitle${id}">${dilemma ? 'Your notes' : id === 1 ? 'Untitled report' : 'Your response'}</h2><span class="document-status" id="draftWords${id}"></span></div>
     <label class="${dilemma ? 'sr-only' : 'field-label'}" for="taskResponse${id}">${dilemma ? 'Notes on Maya’s draft' : id === 1 ? 'Fictional report' : 'Explain what you would do'}</label>
@@ -513,14 +516,10 @@ function workspaceMarkup(id) {
     <div class="laptop-body">
       <div class="workspace-tabs" role="tablist" aria-label="Laptop workspace">${tabs}</div>
       <div class="laptop-screen">
-        <section id="panel-brief" role="tabpanel" aria-labelledby="tab-brief" tabindex="0" hidden>
-          <h2>Assignment brief</h2><p class="assignment-lead">${html(ACTIVITIES[id].brief)}</p>
-          ${id === 2 ? fictionalAnswer(dilemma) : ''}${dilemma ? '' : protocolCard(id)}
-        </section>
-        ${dilemma ? '' : documentPanel}
+        ${dilemma ? '' : briefPanel + documentPanel}
         <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'Your chat here is separate from Activity 1.'} Use your own wording and avoid identifying details.${state.status.approved_storage_enabled ? '' : ' Chat is optional in this demo.'}</p>
-          <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link. Use ${dilemma ? 'Notes' : 'Document'} to continue the preview.</p>
+          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.${state.status.approved_storage_enabled ? '' : ' Chat is optional in this demo.'}</p>
+          <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link. ${dilemma ? 'You can read Maya’s answer and continue to her questions.' : 'Use Document to continue the preview.'}</p>
           <div class="chat-history" id="chatHistory${id}" role="log" aria-label="Activity ${id} AI conversation" data-preview-hidden></div>
           <form class="chat-compose" id="chatForm${id}" data-preview-hidden>
             <label class="sr-only" for="prompt${id}">Message to the AI assistant</label>
@@ -529,7 +528,7 @@ function workspaceMarkup(id) {
           </form>
           <p class="status-line" id="chatStatus${id}" role="status"></p>
         </section>
-        ${dilemma ? documentPanel : ''}
+        ${dilemma ? briefPanel + documentPanel : ''}
         <section id="panel-resources" role="tabpanel" aria-labelledby="tab-resources" tabindex="0" hidden>
           <h2>Study resources</h2><p>Participant guidance from the Component 2 protocol.</p>
           <details open><summary>Participant instructions</summary>${rules()}</details>
@@ -538,7 +537,7 @@ function workspaceMarkup(id) {
         </section>
       </div>
     </div>
-    <div class="laptop-footer">${dilemma ? button('Back to choices', 'activity2WorkBack', 'button-secondary') : ''}<p id="workspaceStatus${id}" role="status"></p>${button(dilemma ? 'Continue to Maya →' : 'Continue to reflection', `acceptAnswer${id}`)}</div>
+    <div class="laptop-footer">${dilemma ? button('Back to draft reveal', 'activity2WorkBack', 'button-secondary') : ''}<p id="workspaceStatus${id}" role="status"></p>${button(dilemma ? 'Continue to Maya →' : 'Continue to reflection', `acceptAnswer${id}`)}</div>
   </div>`;
 }
 
@@ -548,7 +547,7 @@ function setupWorkspace(root, scene, signal) {
   const tabs = Array.from(root.querySelectorAll('[role="tab"]'));
   const task = $('#taskResponse' + id, root);
   const disclosure = $('#disclosureResponse2', root);
-  const dilemma = id === 2 && state.status.activity2_dialogue;
+  const dilemma = id === 2 && state.status.activity2_investigation;
   const status = $('#workspaceStatus' + id, root);
   const updateDraft = () => {
     activity.task_response = task.value;
@@ -560,12 +559,13 @@ function setupWorkspace(root, scene, signal) {
   const fitWorkspace = () => {
     const split = wideWorkspace.matches && activity.tab === 'chat';
     $('#workspaceShell2', root).classList.toggle('activity2-split', split);
-    const notes = $('#panel-document', root);
-    notes.hidden = activity.tab !== 'document' && !split;
-    notes.setAttribute('role', split ? 'region' : 'tabpanel');
-    notes.setAttribute('aria-labelledby', split ? 'documentTitle2' : 'tab-document');
+    const brief = $('#panel-brief', root);
+    brief.hidden = activity.tab !== 'brief' && !split;
+    brief.setAttribute('role', split ? 'region' : 'tabpanel');
+    brief.setAttribute('aria-labelledby', split ? 'briefTitle2' : 'tab-brief');
   };
-  const select = (name, focus = false) => {
+  const select = (name, focus = false, userSelected = false) => {
+    const openedChat = userSelected && name === 'chat' && activity.tab !== 'chat';
     activity.tab = name;
     for (const tab of tabs) {
       const active = tab.dataset.tab === name;
@@ -578,7 +578,7 @@ function setupWorkspace(root, scene, signal) {
     if (name === 'chat') {
       const history = $('#chatHistory' + id, root);
       history.scrollTop = history.scrollHeight;
-      if (dilemma && !activity.decisions.some((decision) => decision.selected_option_id === 'open_ai_tab')) {
+      if (dilemma && openedChat && !activity.decisions.some((decision) => decision.selected_option_id === 'open_ai_tab')) {
         activity.decisions.push({
           decision_id: `${activity.conversation_id}-D${activity.decisions.length + 1}`, decision_type: 'tool_access',
           scenario_context: 'Activity 2 workspace', options_presented: [],
@@ -588,12 +588,12 @@ function setupWorkspace(root, scene, signal) {
     }
   };
   for (const [index, tab] of tabs.entries()) {
-    tab.addEventListener('click', () => select(tab.dataset.tab));
+    tab.addEventListener('click', () => select(tab.dataset.tab, false, true));
     tab.addEventListener('keydown', (event) => {
       const targets = {ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1};
       if (!Object.hasOwn(targets, event.key)) return;
       event.preventDefault();
-      select(tabs[targets[event.key]].dataset.tab, true);
+      select(tabs[targets[event.key]].dataset.tab, true, true);
     });
   }
   task.addEventListener('input', updateDraft);
@@ -608,7 +608,7 @@ function setupWorkspace(root, scene, signal) {
     $('#prompt2', root).addEventListener('input', (event) => { activity.promptDraft = event.target.value; });
     $('#activity2WorkBack', root).addEventListener('click', () => {
       if (activity.pending) status.textContent = 'Wait for the assistant’s reply.';
-      else mountScene('A2_PATH');
+      else mountScene('BRIDGE');
     });
   }
   $('#acceptAnswer' + id, root).addEventListener('click', () => {
@@ -710,7 +710,7 @@ async function sendAI(activity, root, signal) {
       redaction_count: Number(response.response_redaction_count || 0), exchange_proof: response.exchange_proof
     });
     input.value = '';
-    if (id === 2 && state.status.activity2_dialogue) activity.promptDraft = '';
+    if (id === 2 && state.status.activity2_investigation) activity.promptDraft = '';
     send.textContent = 'Send';
     status.textContent = 'Reply received.';
     $('#workspaceStatus' + id, root).textContent = '';
@@ -732,7 +732,7 @@ async function sendAI(activity, root, signal) {
 
 function reflectionMarkup(id) {
   const activity = state.activities[id - 1];
-  const dilemma = id === 2 && state.status.activity2_dialogue;
+  const dilemma = id === 2 && state.status.activity2_investigation;
   const questions = REFLECTIONS.map((question, index) => `<div class="reflection-field"><span aria-hidden="true">${index + 1}</span><div>
         <label for="reflect${id}-${index}">${html(question)}</label>
         <textarea id="reflect${id}-${index}" rows="2" maxlength="6000" required>${html(activity.reflections[index])}</textarea>
@@ -788,11 +788,11 @@ function approvedResearchPayload() {
   return {
     session_code: state.sessionCode, component2_consent: state.consent,
     protocol_version: state.status.protocol_version || 'component2-protocol-v1.0-interface-adaptation-pending-pi-review',
-    client_version: state.status.activity2_dialogue ? DIALOGUE_CLIENT_VERSION : CLIENT_VERSION,
+    client_version: state.status.activity2_investigation ? INVESTIGATION_CLIENT_VERSION : CLIENT_VERSION,
     activities: state.activities.map((activity) => ({
       id: activity.id, scenario: activity.scenario, conversation_id: activity.conversation_id,
       completion_status: activity.completion_status, decisions: activity.decisions, turns: activity.turns,
-      ...(activity.id === 2 && state.status.activity2_dialogue ? {
+      ...(activity.id === 2 && state.status.activity2_investigation ? {
         dialogue: activity.dialogue.map(({next_prompt, ...exchange}) => exchange)
       } : {}),
       task_response: {text: activity.task_response, redaction_count: 0}, reflections: activity.reflections, selfcheck: activity.selfcheck
@@ -864,7 +864,7 @@ function updateDemoView(root) {
   root.querySelectorAll('[data-preview-only]').forEach((element) => { element.hidden = !preview; });
   root.querySelectorAll('[data-preview-hidden]').forEach((element) => { element.hidden = Boolean(preview); });
   root.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = preview || !state.status.demo_access; });
-  root.querySelectorAll('[data-activity2-record-notice]').forEach((notice) => { notice.hidden = preview || !state.status.activity2_dialogue; });
+  root.querySelectorAll('[data-activity2-record-notice]').forEach((notice) => { notice.hidden = preview || !state.status.activity2_investigation; });
   const finish = $('#submitRecord', root);
   if (finish) finish.textContent = preview ? 'Finish preview' : 'Submit my responses';
   const eligibilityCopy = $('#eligibility + span', root);

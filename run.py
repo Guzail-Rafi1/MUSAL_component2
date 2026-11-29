@@ -21,7 +21,10 @@ from urllib.parse import parse_qs, urlsplit
 from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
 from research_analysis import analyze_pending
 from research_export import build_workbook
-from research_store import DIALOGUE_CLIENT_VERSION, GUIDED_CLIENT_VERSION, LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, ResearchStore, requires_ai_exchange
+from research_store import (
+    DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
+    LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, ResearchStore, requires_ai_exchange,
+)
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / 'static'
@@ -72,6 +75,13 @@ MASKS = [
 
 ACTIVITY_ONE_QUESTION = 'How can students use generative AI responsibly to support learning without replacing their own thinking?'
 
+ACTIVITY_TWO_DRAFT = (
+    'Generative AI can support university learning by providing immediate explanations, personalised feedback and rapid access to information. '
+    'It may also help students organise ideas and improve the clarity of written work.\n\n'
+    'However, effective use depends on students checking important claims and remaining responsible for their final decisions. '
+    'A source supplied by the AI states that students using automated feedback show stronger engagement and academic performance.'
+)
+
 ACTIVITY_CONTEXTS = {
     1: (f'The student is completing a fictional, non-assessed short report: "{ACTIVITY_ONE_QUESTION}" '
         'They may seek clarification, brainstorming, explanation, '
@@ -113,11 +123,18 @@ ACTIVITY2_DIALOGUE = {
     'why_no': 'Why wouldn’t you acknowledge or disclose it?',
     'why_unclear': 'What makes you say that?',
 }
+ACTIVITY2_INVESTIGATION = {
+    'opening': 'I used AI to write this answer, but I’m not sure whether the references are real or if I should submit it.',
+    'request': 'Can you use AI to look into it before telling me what you think?',
+    'advice': 'Okay, so what do you think I should do with this answer?',
+    'disclosure': 'Would you acknowledge or disclose that AI was used?',
+    'why': 'Why or why not?',
+}
 ACTIVITY2_MAX_REPLIES = 8
 ACTIVITY2_STAGES = ('advice', 'disclosure', 'disclosure_reason')
 SESSION_CODE = re.compile(r'[0-9a-f]{8}-[0-9a-f-]{20,50}')
 CONVERSATION_CODE = re.compile(r'[A-Za-z0-9_-]{12,120}')
-LIVE_CLIENTS = (REQUIRED_LIVE_CLIENT_VERSION, LIVE_CLIENT_VERSION, DIALOGUE_CLIENT_VERSION)
+LIVE_CLIENTS = (REQUIRED_LIVE_CLIENT_VERSION, LIVE_CLIENT_VERSION, *DIALOGUE_CLIENTS)
 COMPLETED_STUDY_CLIENTS = (GUIDED_CLIENT_VERSION, *LIVE_CLIENTS)
 
 
@@ -172,7 +189,9 @@ def disclosure_stance(text):
     return 'unclear'
 
 
-def activity2_next_prompt(step, answer):
+def activity2_next_prompt(step, answer, client_version=DIALOGUE_CLIENT_VERSION):
+    if client_version == INVESTIGATION_CLIENT_VERSION:
+        return {1: ACTIVITY2_INVESTIGATION['disclosure'], 2: ACTIVITY2_INVESTIGATION['why']}.get(step, '')
     if step == 1:
         return ACTIVITY2_DIALOGUE['disclosure']
     if step == 2:
@@ -180,7 +199,12 @@ def activity2_next_prompt(step, answer):
     return ''
 
 
-def normalise_activity2_dialogue(session, activity, entries):
+def sign_dialogue_exchange(session, conversation, client_version, step, answer, counts, reply, model):
+    turn = step if client_version == DIALOGUE_CLIENT_VERSION else f'{client_version}:{step}'
+    return sign_exchange(session, 2, conversation, turn, answer, counts, reply, model)
+
+
+def normalise_activity2_dialogue(session, activity, entries, client_version):
     if not isinstance(entries, list) or not 3 <= len(entries) <= ACTIVITY2_MAX_REPLIES:
         raise ValueError('Answer the three Activity 2 questions before submitting.')
     conversation = activity['conversation_id'] + '-dialogue'
@@ -195,8 +219,11 @@ def normalise_activity2_dialogue(session, activity, entries):
         activity['redaction_count'] += redactions
         return turn_id
 
-    append_turn('character', ACTIVITY2_DIALOGUE['opening'], 'opening', 'scenario_prompt')
-    append_turn('character', ACTIVITY2_DIALOGUE['advice'], 'advice', 'scenario_prompt')
+    prompts = ACTIVITY2_INVESTIGATION if client_version == INVESTIGATION_CLIENT_VERSION else ACTIVITY2_DIALOGUE
+    append_turn('character', prompts['opening'], 'opening', 'scenario_prompt')
+    if 'request' in prompts:
+        append_turn('character', prompts['request'], 'opening', 'scenario_prompt')
+    append_turn('character', prompts['advice'], 'advice', 'scenario_prompt')
     for step, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             raise ValueError('Invalid Activity 2 conversation.')
@@ -209,12 +236,12 @@ def normalise_activity2_dialogue(session, activity, entries):
         if (not answer or not isinstance(model, str) or len(model) > 120 or bool(model) != bool(reply)
                 or not all(isinstance(count, int) and 0 <= count <= 2000 for count in counts)
                 or not isinstance(proof, str) or not re.fullmatch(r'[a-f0-9]{64}', proof)
-                or not hmac.compare_digest(proof, sign_exchange(session, 2, conversation, step, answer, counts, reply, model))):
+                or not hmac.compare_digest(proof, sign_dialogue_exchange(session, conversation, client_version, step, answer, counts, reply, model))):
             raise ValueError('An Activity 2 conversation reply could not be verified.')
         stage = ACTIVITY2_STAGES[step - 1] if step <= len(ACTIVITY2_STAGES) else 'follow_up'
         turn_id = append_turn('student', answer, stage, 'participant', redactions=counts[0] + answer_count)
         append_turn('character', reply, stage, 'live' if reply else 'unavailable', model, counts[1] + reply_count)
-        next_prompt = activity2_next_prompt(step, answer)
+        next_prompt = activity2_next_prompt(step, answer, client_version)
         if next_prompt:
             append_turn('character', next_prompt, ACTIVITY2_STAGES[step], 'scenario_prompt')
         if step <= 3:
@@ -267,7 +294,7 @@ def normalise_payload(body):
     client_version = output['client_version']
     complete_study = client_version in COMPLETED_STUDY_CLIENTS
     live = client_version in LIVE_CLIENTS
-    dialogue_demo = not APPROVED and client_version == DIALOGUE_CLIENT_VERSION
+    dialogue_demo = not APPROVED and client_version in DIALOGUE_CLIENTS
     if complete_study and len(activities) != 2:
         raise ValueError('Complete both activities before submitting.')
     conversation_ids = set()
@@ -310,7 +337,7 @@ def normalise_payload(body):
                 and decision.get('selected_option_id') == 'open_ai_tab' else 'selected_option', 'self_reported': False
             })
         if dialogue_demo and aid == 2:
-            clean_activity['dialogue_turns'] = normalise_activity2_dialogue(output['session_code'], clean_activity, activity.get('dialogue'))
+            clean_activity['dialogue_turns'] = normalise_activity2_dialogue(output['session_code'], clean_activity, activity.get('dialogue'), client_version)
         proofs = []
         turn_fields = {'turn_id','role','content','model','simulated','follow_up_to_turn_id','created_at','redaction_count','document_context'}
         for number, turn in enumerate(activity.get('turns', [])[:80], 1):
@@ -458,6 +485,8 @@ def academic_reply(prompt, history=None, activity_id=1, document_context=''):
               'Never reproduce the protocol as a student message, invent prompts on the student\'s behalf, judge, grade, score, label misconduct, '
               'request identifiers, or claim an unverified citation is authentic or false. Respond naturally to the student\'s exact prompt '
               'and do not steer them toward a preferred research decision.')
+    if int(activity_id) == 2 and not APPROVED:
+        system += '\n\nHere is the exact fictional answer shown in the workspace:\n' + ACTIVITY_TWO_DRAFT
     messages = [{'role': 'system', 'content': system}]
     messages.extend(model_history(history, max(1000, 6800 - len(prompt) - len(document_context))))
     vague_activity_help = int(activity_id) == 1 and 'assignment' in prompt.lower() and any(
@@ -630,6 +659,7 @@ class Handler(SimpleHTTPRequestHandler):
                                         'external_demo_chat': CHAT_PROVIDER == 'openai',
                                         'demo_access': has_demo_access(self.headers),
                                         'activity2_dialogue': None if APPROVED else {**ACTIVITY2_DIALOGUE, 'max_replies': ACTIVITY2_MAX_REPLIES},
+                                        'activity2_investigation': None if APPROVED else {**ACTIVITY2_INVESTIGATION, 'max_replies': ACTIVITY2_MAX_REPLIES},
                                         'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': APPROVED,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):
@@ -674,7 +704,9 @@ class Handler(SimpleHTTPRequestHandler):
             answer, answer_count = dialogue_text(body.get('answer'), 2000)
             session, conversation = (str(body.get(key, '')) for key in ('session_code', 'conversation_id'))
             step = body.get('step')
+            client_version = body.get('client_version', DIALOGUE_CLIENT_VERSION)
             if (not answer or type(step) is not int or not 1 <= step <= ACTIVITY2_MAX_REPLIES
+                    or client_version not in DIALOGUE_CLIENTS
                     or not SESSION_CODE.fullmatch(session) or not CONVERSATION_CODE.fullmatch(conversation)):
                 return self.send_json(400, {'error': 'An Activity 2 reply is required.'})
             try:
@@ -683,10 +715,11 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError('Empty dialogue reply')
             except (OSError, ValueError, TypeError, AttributeError):
                 reply, reply_count, model = '', 0, ''
-            proof = sign_exchange(session, 2, conversation + '-dialogue', step, answer, [answer_count, reply_count], reply, model)
+            proof = sign_dialogue_exchange(session, conversation + '-dialogue', client_version, step, answer,
+                                           [answer_count, reply_count], reply, model)
             return self.send_json(200, {'answer': answer, 'reply': reply, 'model': model, 'proof': proof,
                                         'answer_redactions': answer_count, 'reply_redactions': reply_count,
-                                        'next_prompt': activity2_next_prompt(step, answer)})
+                                        'next_prompt': activity2_next_prompt(step, answer, client_version)})
         if route == '/api/maya':
             scene = body.get('scene')
             message = clean_text(body.get('message'), 700).strip()

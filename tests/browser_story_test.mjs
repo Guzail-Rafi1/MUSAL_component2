@@ -7,6 +7,12 @@ const cdpBase = process.env.MASUL_CDP_URL || 'http://127.0.0.1:9223';
 const appUrl = process.env.MASUL_APP_URL || 'http://127.0.0.1:8766/';
 const screenshots = process.env.MASUL_SCREENSHOTS;
 const routeCount = Number(process.env.MASUL_TEST_PATHS || 2);
+const ADVICE = [
+  'I would check the claims and references before submitting it.',
+  'I would ask AI to explain the answer first.',
+  'I would edit the answer before submitting it.',
+  'I would keep the answer as it is.'
+];
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const status = await fetch(new URL('/api/status', appUrl)).then((response) => response.json());
 assert.equal(status.synthetic_only, true, 'Browser tests submit fictional data only');
@@ -112,8 +118,8 @@ async function capture(name) {
 
 async function workspace(id, index) {
   const usesChat = index === 0;
-  const initialTab = id === 1 ? 'brief' : ['chat', 'brief', 'document', 'brief'][index] || 'document';
-  const advice = 'I would make my own choice about using the draft.';
+  const initialTab = id === 1 ? 'brief' : 'chat';
+  const advice = ADVICE[index % ADVICE.length];
   const disclosure = ['Yes.', 'No.', 'I am unsure.'][index % 3];
   const reason = 'That is how I would explain my choice in this fictional situation.';
   const prompt = id === 1
@@ -128,17 +134,35 @@ async function workspace(id, index) {
   };
   await screen(`A${id}_WORK`);
   assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), initialTab);
-  if (id === 2) assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
+  if (id === 2) {
+    assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
+    assert.equal(await evaluate('state.activities[1].decisions.length'), 0, 'Showing the chat by default is not a recorded action');
+    assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /2 of 6/);
+    if (index === 0) {
+      assert.ok(await evaluate("document.querySelector('#panel-chat').getBoundingClientRect().right < document.querySelector('#panel-brief').getBoundingClientRect().left"));
+      await click('#mayaHelp');
+      assert.match(await evaluate("document.querySelector('#mayaGuideTitle').textContent"), /3 of 6 · Optional help/);
+      assert.match(await evaluate("document.querySelector('#mayaGuideText').textContent"), /investigate its accuracy, references and whether using it would be acceptable/);
+      await capture('activity2-help');
+      await click('#dismissGuide');
+    }
+    if (index === 1) {
+      assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), true);
+      await click('#tab-brief');
+      assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), false);
+    }
+  }
   assert.equal(await evaluate("document.querySelectorAll('[role=tab]').length"), 4);
   assert.equal(await evaluate("document.querySelector('#splitTools')"), null);
   assert.equal(await evaluate("document.querySelector('#mayaGuide').hidden"), id === 2);
   if (id === 1) await click('#dismissGuide');
   await click('#tab-resources');
   assert.match(await evaluate("document.querySelector('#panel-resources').textContent"), /Participant instructions/);
-  await evaluate("document.querySelector('#tab-resources').dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true}))");
-  const homeTab = id === 1 ? 'brief' : 'document';
-  assert.equal(await evaluate('document.activeElement.id'), 'tab-' + homeTab);
-  assert.equal(await evaluate(`document.querySelector('#panel-${homeTab}').hidden`), false);
+  if (id === 1) {
+    await evaluate("document.querySelector('#tab-resources').dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true}))");
+    assert.equal(await evaluate('document.activeElement.id'), 'tab-brief');
+    assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), false);
+  }
   await click('#tab-document');
   const response = `Fictional work for activity ${id} in branch ${index}.`;
   await setValue(`taskResponse${id}`, response);
@@ -148,11 +172,8 @@ async function workspace(id, index) {
   }
   if (index === 1 && id === 1) await capture('mobile-workspace');
   if (usesChat || (id === 2 && index === 1)) await click('#tab-chat');
-  if (id === 2 && index === 0) {
-    assert.ok(await evaluate("document.querySelector('#panel-chat').getBoundingClientRect().right < document.querySelector('#panel-document').getBoundingClientRect().left"));
-  }
   if (id === 2 && index === 1) {
-    assert.equal(await evaluate("document.querySelector('#panel-document').hidden"), true);
+    assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), true);
     await capture('activity2-mobile-chat');
   }
   if (usesChat && id === 1) {
@@ -182,21 +203,28 @@ async function workspace(id, index) {
   await click(`#acceptAnswer${id}`);
   if (id === 2) {
     await screen('A2_DISCUSS');
-    assert.equal(await evaluate("document.querySelector('#activity2Message').value"), response);
+    assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Okay, so what do you think I should do with this answer\?/);
+    assert.equal(await evaluate("document.querySelector('#activity2Message').value"), '');
+    assert.equal(await evaluate("document.querySelectorAll('#A2_DISCUSS [data-choice]').length"), 0);
+    await setValue('activity2Message', advice);
     await click('#activity2Back');
     await screen('A2_WORK');
     assert.equal(await evaluate("document.querySelector('#taskResponse2').value"), response);
     await click('#acceptAnswer2');
     await screen('A2_DISCUSS');
+    assert.equal(await evaluate("document.querySelector('#activity2Message').value"), advice);
     await click('#acceptActivity2Dialogue');
     assert.match(await evaluate("document.querySelector('#activity2DialogueStatus').textContent"), /three questions/);
     for (const [offset, answer] of [advice, disclosure, reason].entries()) {
       await setValue('activity2Message', answer);
       await click('#sendActivity2Dialogue');
       await waitFor(`state.activities[1].dialogue.length === ${offset + 1}`, 'Activity 2 Maya reply', 128000);
-      if (offset === 0) assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you acknowledge or disclose AI use in this situation\?/);
+      if (offset === 0) {
+        assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /5 of 6/);
+        assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you acknowledge or disclose that AI was used\?/);
+      }
       if (offset === 1) assert.match(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child').textContent"),
-        [/Why would you/, /Why wouldn’t you/, /What makes you say that/][index % 3]);
+        /Why or why not\?/);
     }
     if (index === 0) await capture('activity2-desktop-dialogue');
     await click('#acceptActivity2Dialogue');
@@ -288,17 +316,10 @@ try {
     await click('.single-choice button');
     await workspace(1, index);
     await screen('BRIDGE');
+    assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /I used AI to write this answer/);
+    assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /Can you use AI to look into it before telling me what you think\?/);
     if (index < 2) await capture(index ? 'activity2-mobile-intro' : 'activity2-desktop-intro');
     await click('#openActivity2');
-    await screen('A2_REVEAL');
-    assert.match(await evaluate("document.querySelector('#A2_REVEAL').textContent"), /I asked AI to produce a polished answer/);
-    assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
-    if (index === 0) await capture('activity2-desktop-reveal');
-    await click('#activity2Next');
-    await screen('A2_PATH');
-    if (index === 0) await capture('activity2-desktop-choices');
-    if (index < 4) await click(`#A2_PATH [data-choice="${[1, 0, 2, 3][index]}"]`);
-    else await click('#activity2Next');
     await workspace(2, index);
     await screen('END_CARD');
     await click('#submitRecord');
@@ -310,12 +331,13 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v6');
+    assert.equal(detail.session.client_version, 'story-client-v7');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
-    assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, index < 4 ? 1 : 0);
+    assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'opened_tool').length, index < 2 ? 1 : 0);
     assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 3);
-    assert.equal(detail.dialogue_turns.length, 10);
+    assert.equal(detail.dialogue_turns.length, 11);
+    assert.equal(detail.decisions.find((decision) => decision.decision_type === 'stated_advice').selected_option_label, ADVICE[index % ADVICE.length]);
     assert.equal(detail.turns.length, index === 0 ? 6 : 0);
     assert.ok(detail.turns.every((turn) => !turn.simulated && /^qwen/i.test(turn.model_name)));
     assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 1 : 0);

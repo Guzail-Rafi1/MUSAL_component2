@@ -28,13 +28,15 @@ GUIDED_CLIENT_VERSION = 'story-client-v3'
 REQUIRED_LIVE_CLIENT_VERSION = 'story-client-v4'
 LIVE_CLIENT_VERSION = 'story-client-v5'
 DIALOGUE_CLIENT_VERSION = 'story-client-v6'
+INVESTIGATION_CLIENT_VERSION = 'story-client-v7'
+DIALOGUE_CLIENTS = (DIALOGUE_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION)
 
 
 def requires_ai_exchange(activity_id, client_version=None, approved=False):
     """Keep the original exchange requirements when interpreting older records."""
     if approved:
         return True
-    if client_version in (LIVE_CLIENT_VERSION, DIALOGUE_CLIENT_VERSION):
+    if client_version in (LIVE_CLIENT_VERSION, *DIALOGUE_CLIENTS):
         return False
     return int(activity_id) == 1 or client_version in (GUIDED_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION)
 

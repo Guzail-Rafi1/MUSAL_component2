@@ -235,7 +235,7 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(posted[0]['messages'][1]['content'], '[REDACTED EMAIL] [REDACTED KEY]')
 
                 record = self.fixtures[0]
-                record['client_version'] = run.DIALOGUE_CLIENT_VERSION
+                record['client_version'] = run.INVESTIGATION_CLIENT_VERSION
                 for activity in record['activities'][:1]:
                     conversation = activity['conversation_id']
                     prompt_id = f'{conversation}-T1'
@@ -263,7 +263,7 @@ class Component2ResearchTests(unittest.TestCase):
                                               'selected_option_id': 'open_ai_tab', 'selected_option_label': 'Opened AI chat tab'})
                 for step, text in enumerate(('I would use it as it is.', 'No.', 'Here is my reason. test@example.test'), 1):
                     body = {'session_code': record['session_code'], 'conversation_id': activity2['conversation_id'],
-                            'step': step, 'answer': text, 'history': []}
+                            'client_version': run.INVESTIGATION_CLIENT_VERSION, 'step': step, 'answer': text, 'history': []}
                     if step == 2:
                         with patch.object(run, 'activity2_maya_reply', side_effect=TimeoutError):
                             status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=body)
@@ -271,19 +271,23 @@ class Component2ResearchTests(unittest.TestCase):
                         status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=body)
                     self.assertEqual(status, 200)
                     exchange = json.loads(data)
-                    self.assertEqual(exchange.pop('next_prompt'), (run.ACTIVITY2_DIALOGUE['disclosure'], run.ACTIVITY2_DIALOGUE['why_no'], '')[step - 1])
+                    self.assertEqual(exchange.pop('next_prompt'), (run.ACTIVITY2_INVESTIGATION['disclosure'], run.ACTIVITY2_INVESTIGATION['why'], '')[step - 1])
                     activity2['dialogue'].append(exchange)
                 self.assertIn('[REDACTED EMAIL]', activity2['dialogue'][2]['answer'])
                 self.assertNotIn('test@example.test', json.dumps(posted))
                 tampered = json.loads(json.dumps(record))
                 tampered['activities'][1]['dialogue'][0]['answer'] = 'A different decision.'
                 self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data=tampered)[0], 400)
+                old_version = {**record, 'client_version': run.DIALOGUE_CLIENT_VERSION}
+                self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data=old_version)[0], 400)
                 self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data=record)[0], 200)
                 detail = self.store.session_detail(record['session_code'])
                 self.assertEqual([row['ai_tool'] for row in detail['activities']], ['OpenAI API'] * 2)
                 self.assertEqual([row['ai_response_source'] for row in detail['summaries']], ['real_openai', 'no_saved_response'])
                 self.assertEqual(detail['activities'][1]['prompt_count'], 0)
-                self.assertEqual(len(detail['dialogue_turns']), 10)
+                self.assertEqual(len(detail['dialogue_turns']), 11)
+                prompts = [row['content'] for row in detail['dialogue_turns'] if row['response_source'] == 'scenario_prompt']
+                self.assertEqual(prompts, list(run.ACTIVITY2_INVESTIGATION.values()))
                 self.assertEqual(len(detail['reflections']), 8)
                 self.assertEqual([row['content'] for row in detail['dialogue_turns'] if row['role'] == 'student'],
                                  ['I would use it as it is.', 'No.', 'Here is my reason. [REDACTED EMAIL]'])
@@ -294,7 +298,7 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(next(row for row in detail['decisions'] if row['decision_type'] == 'tool_access')['observed_action'], 'opened_tool')
                 tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
                 turns_header, *turn_rows = tables['04_AI_Turns']
-                self.assertEqual(sum(row[turns_header.index('conversation_kind')] == 'scenario_dialogue' for row in turn_rows), 10)
+                self.assertEqual(sum(row[turns_header.index('conversation_kind')] == 'scenario_dialogue' for row in turn_rows), 11)
                 self.assertEqual(len(tables['05_Prompt_Response_Pairs']), 2)
                 self.assertEqual(len(tables['07_Reflections']), 9)
                 with patch.object(run, 'APPROVED', True):
