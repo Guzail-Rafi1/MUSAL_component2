@@ -15,4 +15,6 @@ The current build remains synthetic/demo-only. Its screen-based story, free-text
 
 The v5 synthetic demo allows either activity to be completed without using AI. Approved research mode still requires a genuine AI exchange in each activity. Historical records retain the classifications under their original client versions. The normalized AI-use observations and assignment/AI-response phrase comparison preserve the raw records and require researcher review. Phrase overlap describes repeated wording; it is not an AI-authorship detector or a misconduct finding.
 
+The v6 synthetic demo adapts Scenario B into an Activity 2 library conversation, with a separate AI tab. It adds dialogue turns and AI-tab access to the demo record. The approved-mode scenario path still uses the existing protocol flow. The dialogue, capture fields and external demo processing require review before any use with real participants.
+
 The requested automatic “marks” feature was not implemented because it directly conflicts with Protocol v1.0. The interface instead provides a neutral completion/privacy checklist that does not judge report quality or create a score.

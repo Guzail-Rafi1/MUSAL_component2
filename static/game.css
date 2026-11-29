@@ -191,6 +191,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .laptop .chat-turn p { margin: .18rem 0 0; line-height: 1.5; }
 .laptop .chat-compose { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; }
 .laptop .chat-compose textarea { min-height: 2.75rem; }
+.laptop .activity2-opening { margin: 0; border: 1px solid #c8b3de; }
+.activity2-options { display: flex; flex-wrap: wrap; gap: .4rem; margin: .7rem 0; }
+.activity2-options button { padding: .45rem .75rem; }
+.laptop .activity2-thread { height: auto; min-height: 0; max-height: min(39dvh, 17rem); overflow: auto; margin: 0 0 .6rem; }
 .laptop-footer { border-top: 1px solid var(--stroke); justify-content: flex-end; }
 .laptop-footer p { margin: 0 auto 0 0; color: #e4d3f3; font-size: .875rem; }
 .laptop-footer .button-main { flex-shrink: 0; }

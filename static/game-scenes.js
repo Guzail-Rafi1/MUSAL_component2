@@ -20,8 +20,8 @@ const ACTIVITIES = {
   }
 };
 
-const FICTIONAL_ANSWER = `<article class="sample-answer" aria-labelledby="sampleTitle">
-  <p class="kicker">Maya’s friend · fictional submission</p><h3 id="sampleTitle">AI-generated answer</h3>
+const fictionalAnswer = (mayaDraft = false) => `<article class="sample-answer" aria-label="Fictional AI-generated answer">
+  <p class="kicker">${mayaDraft ? 'Maya’s fictional draft' : 'Fictional sample'}</p><h3>AI-generated answer</h3>
   <p>Generative AI can support university learning by providing immediate explanations, personalised feedback and rapid access to information. It may also help students organise ideas and improve the clarity of written work.</p>
   <p>However, effective use depends on students checking important claims and remaining responsible for their final decisions. A source supplied by the AI states that students using automated feedback show stronger engagement and academic performance.</p>
   <p class="sample-reference"><strong>Unverified reference supplied by the fictional AI</strong><br>Hale, R. &amp; Noor, S. (2023). “Automated feedback and student achievement.” <em>International Journal of Digital Learning, 14</em>(2), 41–58.</p>
@@ -55,9 +55,9 @@ const MAYA_GUIDE = {
   C10: 'Tap Open laptop to see the assignment.',
   A1_WORK: 'Read Assignment. Write and revise in Document.',
   A1_REFLECTION: 'Answer the four questions in your own words.',
-  BRIDGE: 'Open Maya’s message to start Activity 2.',
+  BRIDGE: 'See what Maya wants to show you.',
   A2_INTRO: 'Read the scenario and choose where to start.',
-  A2_WORK: 'Write your response in Document when you’re ready.',
+  A2_WORK: 'Reply to Maya or switch tabs to look at her draft.',
   A2_REFLECTION: 'Answer the four questions about Activity 2.',
   END_CARD: 'Review the three privacy confirmations before you submit.',
   COMPLETE: 'Tap Close study when you’re done.',
@@ -85,7 +85,7 @@ const STORY_SCENES = {
   C10: {art: 'library', time: '08:51', step: 3, layout: 'dialogue', title: 'At the library table', dialogue: 'There’s room beside me. Go ahead and open the laptop.', options: [choice('Open laptop', 'A1_WORK')]},
   A1_WORK: {art: 'library', time: '09:15', step: 4, title: ACTIVITIES[1].name, layout: 'workspace', activity: 1},
   A1_REFLECTION: {art: 'revision', time: '10:45', step: 5, title: 'Activity 1 reflection', layout: 'reflection', activity: 1},
-  BRIDGE: {art: 'library', time: '14:20', step: 6, title: 'One more message', layout: 'bridge'},
+  BRIDGE: {art: 'library', time: '14:20', step: 6, title: 'Later at the library', layout: 'bridge'},
   A2_INTRO: {art: 'unverified', time: '15:00', step: 7, title: ACTIVITIES[2].name, layout: 'scenario', activity: 2, options: [
     choice('Ask AI questions', 'A2_WORK', {research: 'ask_ai_questions', tab: 'chat'}),
     choice('Check the information', 'A2_WORK', {research: 'check_information', tab: 'brief'}),

@@ -97,16 +97,20 @@ DEFINITIONS = {
     'simulated_ai_turn_count': ('Count of scripted demo AI response turns.', 'non-negative integer', '0 means no scripted response'),
     'privacy_selfcheck': ('Participant confirmation that prohibited identifiers were not intentionally supplied.', '0=no, 1=yes', '0 is not equivalent to failed de-identification'),
     'decision_sequence': ('Chronological order of academic decisions within an activity.', 'positive integer', 'blank is invalid'),
-    'decision_type': ('Research decision checkpoint.', 'initial_approach/output_handling/other', 'blank is invalid'),
+    'decision_type': ('Research decision checkpoint or interaction source.', 'initial_approach/option_selection/output_handling/tool_access/stated_advice/stated_disclosure/stated_disclosure_reason/other', 'blank is invalid'),
     'scenario_context': ('Neutral context explaining what the decision represents.', 'fixed de-identified text', 'blank is invalid'),
     'options_presented_json': ('All research-relevant options actually available at the checkpoint.', 'JSON array of id/label objects', 'empty array means none captured'),
     'selected_option_id': ('Stable ID of the selected option.', 'one ID from options_presented_json', 'blank means no selection'),
-    'selected_option_label': ('Displayed wording of the selected option.', 'one label from options_presented_json', 'blank means no selection'),
-    'observed_action': ('What the interface directly observed.', 'selected_option', 'does not prove a later action was completed'),
+    'selected_option_label': ('Clicked option label, opened tool name, or exact de-identified reply.', 'see observed_action', 'blank means no captured selection'),
+    'observed_action': ('What the interface directly observed.', 'selected_option/opened_tool/stated_in_dialogue', 'does not prove a later action was completed'),
     'self_reported': ('Whether this decision row came from participant self-report.', '0=no, 1=yes', 'blank is invalid'),
     'pair_number': ('Prompt/response pair sequence within a conversation.', 'positive integer', 'blank means the turn could not be paired'),
     'follow_up_to_turn_id': ('Prior turn directly followed by this message.', 'saved turn_id', 'blank means no captured follow-up relationship'),
-    'role': ('Speaker for an individual conversation turn.', 'student/ai', 'blank is invalid'),
+    'source_turn_id': ('Scenario dialogue turn that supplies the exact self-reported decision.', 'turn ID in 04_AI_Turns', 'blank for interface actions'),
+    'conversation_kind': ('Which conversation the turn belongs to.', 'academic_ai/scenario_dialogue', 'blank is invalid'),
+    'dialogue_stage': ('Scenario discussion point for the turn.', 'opening/advice/disclosure/disclosure_reason/follow_up', 'blank for academic AI chat'),
+    'response_source': ('How the scenario dialogue row was produced.', 'participant/scenario_prompt/live/unavailable', 'blank for academic AI chat'),
+    'role': ('Speaker for an individual conversation turn.', 'student/ai/character', 'blank is invalid'),
     'content': ('Exact saved de-identified message text.', 'free text', 'blank means an empty/invalid message'),
     'document_context': ('Exact de-identified fictional document supplied to the assistant with this turn.', 'free text; populated on student turns when a draft existed', 'blank means no document context was supplied'),
     'document_context_at_prompt': ('Derived copy of the fictional document context associated with the student prompt.', 'free text', 'blank means no document context was supplied'),
@@ -205,8 +209,8 @@ def build_workbook(dataset, approved_only=False):
     specifications = [
         ('01_Sessions', 'sessions', ['session_code','consent_status','completion_status','mode','synthetic','protocol_version','client_version','activity_count','privacy_review_status','exclusion_status','created_at','completed_at']),
         ('02_Activities', 'activities', ['activity_pk','session_code','activity_id','scenario_version','ai_tool','conversation_id','completion_status','prompt_count','real_ai_turn_count','simulated_ai_turn_count','privacy_selfcheck','submitted_at']),
-        ('03_Decisions', 'decisions', ['decision_id','session_code','activity_id','decision_sequence','decision_type','scenario_context','options_presented_json','selected_option_id','selected_option_label','observed_action','self_reported']),
-        ('04_AI_Turns', 'turns', ['turn_id','session_code','activity_id','conversation_id','turn_number','pair_number','follow_up_to_turn_id','role','content','document_context','model_name','simulated','redaction_applied','redaction_count','created_at']),
+        ('03_Decisions', 'decisions', ['decision_id','session_code','activity_id','decision_sequence','decision_type','scenario_context','options_presented_json','selected_option_id','selected_option_label','observed_action','self_reported','source_turn_id']),
+        ('04_AI_Turns', 'turns', ['turn_id','session_code','activity_id','conversation_id','turn_number','pair_number','follow_up_to_turn_id','role','content','document_context','model_name','simulated','redaction_applied','redaction_count','created_at','conversation_kind','dialogue_stage','response_source']),
         ('06_Task_Responses', 'task_responses', ['response_id','session_code','activity_id','scenario_version','response_text','explicit_action_id','explicit_action_label','editing_decision','verification_decision','disclosure_decision','redaction_applied','redaction_count','submitted_at']),
         ('07_Reflections', 'reflections', ['reflection_id','session_code','activity_id','question_number','question_text','answer_text','redaction_applied','redaction_count','submitted_at']),
         ('08_AI_Summaries', 'summaries', ['summary_id','session_code','activity_id','ai_use_required','observed_chatbot_use','final_ai_use_status','ai_use_requirement_status','ai_use_path','initial_approach_option_id','initial_approach_option_label','student_prompt_count','ai_response_count','follow_up_prompt_count','ai_response_source','selected_options_json','self_reported_output_use','assignment_phrase_overlap_percent','shared_5_word_phrase_count','assignment_5_word_phrase_count','longest_shared_phrase_words','assignment_overlap_summary','observation_method','observation_review_status','prompt_summary','output_summary','interaction_summary','ai_use_summary','assignment_comparison_summary','evidence_turn_ids_json','model_name','generation_status','ai_generated','human_review_status','reviewer_note','generated_at']),
@@ -217,7 +221,14 @@ def build_workbook(dataset, approved_only=False):
         sheet_columns[sheet_name] = columns
         ws = wb.create_sheet(sheet_name)
         ws.append(columns)
-        for row in _rows(dataset.get(key, []), columns):
+        records = dataset.get(key, [])
+        if key == 'turns':
+            records = [{**row, 'conversation_kind': 'academic_ai'} for row in records]
+            records.extend({**row, 'conversation_kind': 'scenario_dialogue',
+                            'redaction_applied': int(bool(row['redaction_count']))}
+                           for row in dataset.get('dialogue_turns', []))
+            records.sort(key=lambda row: (row['session_code'], row['activity_id'], row['conversation_kind'], row['turn_number']))
+        for row in _rows(records, columns):
             ws.append(row)
 
     pair_columns = ['session_code','activity_id','conversation_id','pair_number','student_turn_id','student_prompt','document_context_at_prompt','ai_turn_id','ai_response','follow_up_to_turn_id','model_name','simulated','pair_complete']
@@ -240,6 +251,7 @@ def build_workbook(dataset, approved_only=False):
     turns = dataset.get('turns', [])
     coding = dataset.get('coding', [])
     decisions = dataset.get('decisions', [])
+    option_selections = [row for row in decisions if row.get('observed_action') == 'selected_option']
     quality = dataset.get('quality', [])
     summaries = dataset.get('summaries', [])
     real_student_prompts = [turn for turn in turns if turn['role'] == 'student' and not any(
@@ -269,6 +281,7 @@ def build_workbook(dataset, approved_only=False):
         ('Required AI-use records not met', sum(bool(row.get('ai_use_required')) and row.get('ai_use_requirement_status') != 'met' for row in summaries)),
         ('Assignment phrase-overlap comparisons available', sum(row.get('assignment_phrase_overlap_percent') is not None for row in summaries)),
         ('Observed verification option selections', sum(row['selected_option_id'] in ('revise_verify','check_first','check_information','references') for row in decisions)),
+        ('Activity 2 AI-tab visits', sum(row.get('observed_action') == 'opened_tool' for row in decisions)),
         ('Self-reported AI output-handling reflections', sum(row['question_number'] == 2 and bool(str(row['answer_text']).strip()) for row in dataset.get('reflections', []))),
         ('Disclosure-intention coding records', sum(row['category'] == 'disclosure_reasoning' for row in coding)),
         ('Records requiring manual review', len({row['session_code'] for row in quality if row['requires_manual_review'] and row['resolution_status'] == 'open'})),
@@ -286,7 +299,7 @@ def build_workbook(dataset, approved_only=False):
     decision_start = overview.max_row + 3
     overview.cell(decision_start, 1, 'Selected academic option')
     overview.cell(decision_start, 2, 'Frequency')
-    for label, count in Counter(row['selected_option_label'] for row in decisions).most_common():
+    for label, count in Counter(row['selected_option_label'] for row in option_selections).most_common():
         overview.append([safe_excel(label), count])
     coding_start = overview.max_row + 3
     overview.cell(coding_start, 1, 'Provisional/reviewed coding category')
@@ -303,7 +316,7 @@ def build_workbook(dataset, approved_only=False):
     if decisions:
         chart = PieChart()
         chart.title = 'Recorded academic decision patterns'
-        decision_count = len(set(row['selected_option_label'] for row in decisions))
+        decision_count = len(set(row['selected_option_label'] for row in option_selections))
         chart.add_data(Reference(overview, min_col=2, min_row=decision_start, max_row=decision_start + decision_count), titles_from_data=True)
         chart.set_categories(Reference(overview, min_col=1, min_row=decision_start + 1, max_row=decision_start + decision_count))
         chart.height, chart.width = 8, 14

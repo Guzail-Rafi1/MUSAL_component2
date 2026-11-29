@@ -27,13 +27,14 @@ OBSERVATION_METHOD = 'saved_event_and_5_word_phrase_overlap_v1'
 GUIDED_CLIENT_VERSION = 'story-client-v3'
 REQUIRED_LIVE_CLIENT_VERSION = 'story-client-v4'
 LIVE_CLIENT_VERSION = 'story-client-v5'
+DIALOGUE_CLIENT_VERSION = 'story-client-v6'
 
 
 def requires_ai_exchange(activity_id, client_version=None, approved=False):
     """Keep the original exchange requirements when interpreting older records."""
     if approved:
         return True
-    if client_version == LIVE_CLIENT_VERSION:
+    if client_version in (LIVE_CLIENT_VERSION, DIALOGUE_CLIENT_VERSION):
         return False
     return int(activity_id) == 1 or client_version in (GUIDED_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION)
 
@@ -116,7 +117,7 @@ def activity_observation(activity, ai_use_required=None):
         'decision_type': item.get('decision_type', ''),
         'selected_option_id': item.get('selected_option_id', ''),
         'selected_option_label': item.get('selected_option_label', '')
-    } for index, item in enumerate(decisions, 1)]
+    } for index, item in enumerate(decisions, 1) if item.get('observed_action', 'selected_option') == 'selected_option']
 
     reflections = activity.get('reflections', [])
     output_use_reflection = _answer_text(reflections[1]) if len(reflections) >= 2 else ''
@@ -345,12 +346,20 @@ class ResearchStore:
 
         for sequence, decision in enumerate(activity.get('decisions', []), 1):
             connection.execute(
-                'INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                 (decision.get('decision_id') or new_id('D'), session_code, activity_id, sequence,
                  decision.get('decision_type', 'other'), decision.get('scenario_context', ''),
                  json_text(decision.get('options_presented', [])), decision.get('selected_option_id', ''),
                  decision.get('selected_option_label', ''), decision.get('observed_action', 'selected_option'),
-                 1 if decision.get('self_reported') else 0)
+                 1 if decision.get('self_reported') else 0, decision.get('source_turn_id'))
+            )
+
+        for turn in activity.get('dialogue_turns', []):
+            connection.execute(
+                'INSERT INTO activity_dialogue VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                (turn['turn_id'], session_code, activity_id, turn['conversation_id'], turn['turn_number'],
+                 turn['follow_up_to_turn_id'], turn['role'], turn['content'], turn['model_name'],
+                 turn['response_source'], turn['dialogue_stage'], turn['redaction_count'])
             )
 
         pair_number = 0
@@ -444,6 +453,8 @@ class ResearchStore:
             issues.append(('missing_task_response', 'critical', 'The fictional task response is missing.'))
         if len(activity.get('reflections', [])) != 4:
             issues.append(('missing_reflections', 'critical', 'Exactly four protocol reflections are required.'))
+        if any(turn['response_source'] == 'unavailable' for turn in activity.get('dialogue_turns', [])):
+            issues.append(('dialogue_reply_unavailable', 'warning', 'A live scenario-dialogue reply was unavailable. The participant answer remains recorded.'))
         redactions = sum(int(turn.get('redaction_count', 0)) for turn in turns)
         if redactions:
             issues.append(('identifier_redaction', 'warning', f'{redactions} identifier-like value(s) were redacted from AI turns.'))
@@ -520,6 +531,7 @@ class ResearchStore:
             result = {'session': dict(session)}
             for key, table, order in (
                 ('activities', 'activities', 'activity_id'), ('decisions', 'decisions', 'activity_id,decision_sequence'),
+                ('dialogue_turns', 'activity_dialogue', 'activity_id,turn_number'),
                 ('turns', 'ai_turns', 'activity_id,turn_number'), ('task_responses', 'task_responses', 'activity_id'),
                 ('reflections', 'reflections', 'activity_id,question_number'), ('summaries', 'ai_summaries', 'activity_id'),
                 ('coding', 'research_coding', 'activity_id,category'), ('quality', 'data_quality', 'activity_id,created_at')):
@@ -613,11 +625,12 @@ class ResearchStore:
             sessions = [dict(row) for row in connection.execute(f'SELECT * FROM sessions {where} ORDER BY created_at,session_code').fetchall()]
             session_codes = [row['session_code'] for row in sessions]
             if not session_codes:
-                return {key: [] for key in ('sessions','activities','decisions','turns','task_responses','reflections','summaries','coding','quality')}
+                return {key: [] for key in ('sessions','activities','decisions','turns','dialogue_turns','task_responses','reflections','summaries','coding','quality')}
             placeholders = ','.join('?' for _ in session_codes)
             dataset = {'sessions': sessions}
             for key, table, order in (
                 ('activities','activities','session_code,activity_id'), ('decisions','decisions','session_code,activity_id,decision_sequence'),
+                ('dialogue_turns','activity_dialogue','session_code,activity_id,turn_number'),
                 ('turns','ai_turns','session_code,activity_id,turn_number'), ('task_responses','task_responses','session_code,activity_id'),
                 ('reflections','reflections','session_code,activity_id,question_number'), ('summaries','ai_summaries','session_code,activity_id'),
                 ('coding','research_coding','session_code,activity_id,category'), ('quality','data_quality','session_code,activity_id,created_at')):
