@@ -174,9 +174,14 @@ class Component2ResearchTests(unittest.TestCase):
             self.assertIs(payload['store'], False)
             self.assertEqual(payload['model'], run.OPENAI_MODEL)
             posted.append(payload)
+            answer = 'A fictional reply.'
+            if payload['messages'][0]['content'].startswith('Classify a reply to'):
+                answer = 'ANSWER'
+            elif payload['messages'][-1]['content'] == 'is that even allowed?':
+                answer = 'Whether the draft can be submitted depends on the assignment rules.'
             return io.BytesIO(json.dumps({
                 'model': 'gpt-4.1-mini-2025-04-14',
-                'choices': [{'finish_reason': 'stop', 'message': {'content': 'A fictional reply.'}}]
+                'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]
             }).encode())
 
         with (patch.multiple(run, CHAT_PROVIDER='openai', OPENAI_API_KEY='unit-test-token',
@@ -305,12 +310,78 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(sum(row[turns_header.index('conversation_kind')] == 'scenario_dialogue' for row in turn_rows), 8)
                 self.assertEqual(len(tables['05_Prompt_Response_Pairs']), 2)
                 self.assertEqual(len(tables['07_Reflections']), 9)
+                adaptive = {'session_code': str(uuid.uuid4()), 'conversation_id': activity2['conversation_id'],
+                            'client_version': run.ADAPTIVE_DIALOGUE_CLIENT_VERSION, 'answer': 'id submit samne', 'history': []}
+                status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=adaptive)
+                self.assertEqual(status, 200)
+                exchange = json.loads(data)
+                self.assertEqual(exchange.pop('next_prompt'), run.ACTIVITY2_DILEMMA['disclosure'])
+                self.assertEqual(exchange['evidence'], {'advice': adaptive['answer']})
+                adaptive.update(answer='is that even allowed?', history=[exchange])
+                status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=adaptive)
+                self.assertEqual(status, 200)
+                response = json.loads(data)
+                self.assertEqual(response['evidence'], {})
+                self.assertIn('depends on the assignment rules', response['reply'])
+                self.assertTrue(response['model'].startswith('gpt-'))
+                self.assertNotIn(adaptive['session_code'], json.dumps(posted))
                 with patch.object(run, 'APPROVED', True):
                     with self.assertRaisesRegex(ValueError, 'requires local Qwen'):
                         run.normalise_payload(record)
             finally:
                 server.shutdown()
                 worker.join(timeout=5)
+
+    def test_adaptive_maya_records_clarification_without_counting_it_as_an_answer(self):
+        from types import SimpleNamespace
+        record = self.fixtures[0]
+        record['client_version'] = run.ADAPTIVE_DIALOGUE_CLIENT_VERSION
+        for activity in record['activities']:
+            activity['turns'] = []
+        activity = record['activities'][1]
+        activity['dialogue'] = []
+        responses = []
+        handler = SimpleNamespace(send_json=lambda status, value: responses.append((status, value)))
+
+        def send(text, generated):
+            body = {'history': activity['dialogue']}
+            with patch.object(run, 'chat_reply', side_effect=[(reply, run.MODEL) for reply in generated]):
+                run.Handler.adaptive_dialogue(handler, body, record['session_code'], activity['conversation_id'], text, 0)
+            status, exchange = responses[-1]
+            self.assertEqual(status, 200, exchange)
+            prompt = exchange.pop('next_prompt')
+            activity['dialogue'].append(exchange)
+            return exchange['evidence'], prompt
+
+        evidence, prompt = send('id submit samne', ['ANSWER', 'You would submit the draft as it is.'])
+        self.assertEqual(evidence, {'advice': 'id submit samne'})
+        self.assertEqual(prompt, run.ACTIVITY2_DILEMMA['disclosure'])
+        evidence, _ = send('is that even allowed?', ['It depends on the assignment rules, but you should disclose the use.'])
+        self.assertEqual(evidence, {})
+        self.assertEqual(activity['dialogue'][-1]['reply'], 'It depends on the assignment rules.')
+        with self.assertRaisesRegex(ValueError, 'before submitting'):
+            run.normalise_payload(record)
+        evidence, prompt = send('No.', ['I hear you.'])
+        self.assertEqual(evidence, {'disclosure': 'No.'})
+        self.assertEqual(prompt, 'Why or why not?')
+        with self.assertRaisesRegex(ValueError, 'before submitting'):
+            run.normalise_payload(record)
+        evidence, prompt = send('Because the instructions are unclear.', ['REASON', 'You are unsure about the instructions.'])
+        self.assertEqual(evidence, {'disclosure_reason': 'Because the instructions are unclear.'})
+        self.assertEqual(prompt, '')
+
+        tampered = json.loads(json.dumps(record))
+        tampered['activities'][1]['dialogue'][1]['evidence'] = {'disclosure': 'is that even allowed?'}
+        with self.assertRaisesRegex(ValueError, 'could not be verified'):
+            run.normalise_payload(tampered)
+        self.store.submit(run.normalise_payload(record))
+        detail = self.store.session_detail(record['session_code'])
+        question = next(turn for turn in detail['dialogue_turns'] if turn['content'] == 'is that even allowed?')
+        self.assertFalse(any(row['source_turn_id'] == question['turn_id'] for row in detail['decisions']))
+        self.assertEqual({row['decision_type'] for row in detail['decisions'] if row['self_reported']},
+                         {'stated_advice', 'stated_disclosure', 'stated_disclosure_reason'})
+        tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
+        self.assertTrue(any('is that even allowed?' in row for row in tables['04_AI_Turns']))
 
     def test_openai_cannot_run_in_approved_mode_or_without_demo_secrets(self):
         with patch.multiple(run, CHAT_PROVIDER='openai', APPROVED=True):

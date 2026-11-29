@@ -21,4 +21,6 @@ The v7 synthetic demo opens an investigation workspace before Maya asks for free
 
 The v8 synthetic demo adds a first-open assistant pop-up and collects two free-text replies from the participant. The second reply combines disclosure and reasoning. The client version keeps these records distinguishable from earlier dialogue flows.
 
+The v9 synthetic demo adapts the length of Maya’s conversation to the participant’s answers about advice, disclosure and reasoning. Clarification messages are retained as dialogue. The model checks which question a participant addressed to select the next conversational prompt. The dialogue retains the exact de-identified participant text, including when a stated answer is linked to a decision row.
+
 The requested automatic “marks” feature was not implemented because it directly conflicts with Protocol v1.0. The interface instead provides a neutral completion/privacy checklist that does not judge report quality or create a score.

@@ -8,7 +8,7 @@ const appUrl = process.env.MASUL_APP_URL || 'http://127.0.0.1:8766/';
 const screenshots = process.env.MASUL_SCREENSHOTS;
 const routeCount = Number(process.env.MASUL_TEST_PATHS || 2);
 const ADVICE = [
-  'I would check the claims and references before submitting it.',
+  'id submit samne',
   'I would ask AI to explain the answer first.',
   'I would edit the answer before submitting it.',
   'I would keep the answer as it is.'
@@ -120,8 +120,12 @@ async function workspace(id, index) {
   const usesChat = index === 0;
   const initialTab = id === 1 ? 'brief' : 'chat';
   const advice = ADVICE[index % ADVICE.length];
-  const disclosure = ['Yes.', 'No.', 'I am unsure.'][index % 3];
-  const reason = 'That is how I would explain my choice in this fictional situation.';
+  const disclosure = ['No.', 'Yes,', 'I am unsure.'][index % 3];
+  const reason = [
+    'Because I would need to understand the assignment rules first.',
+    'because I would want the lecturer to know which parts came from AI.',
+    'Because I haven’t seen the assignment instructions.'
+  ][index % 3];
   const disclosureReply = `${disclosure} ${reason}`;
   const prompt = id === 1
     ? 'In two sentences, what is the difference between a hint and an answer?'
@@ -244,17 +248,51 @@ async function workspace(id, index) {
     await click('#acceptAnswer2');
     await screen('A2_DISCUSS');
     assert.equal(await evaluate("document.querySelector('#activity2Message').value"), advice);
-    await click('#acceptActivity2Dialogue');
-    assert.match(await evaluate("document.querySelector('#activity2DialogueStatus').textContent"), /two questions/);
-    for (const [offset, answer] of [advice, disclosureReply].entries()) {
+    const reflectionLocked = () => evaluate("document.querySelector('#acceptActivity2Dialogue').disabled");
+    assert.equal(await reflectionLocked(), true);
+    const sendMaya = async (answer) => {
+      const count = await evaluate('state.activities[1].dialogue.length');
       await setValue('activity2Message', answer);
       await click('#sendActivity2Dialogue');
-      await waitFor(`state.activities[1].dialogue.length === ${offset + 1}`, 'Activity 2 Maya reply', 128000);
-      if (offset === 0) {
-        assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /5 of 6/);
-        assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you tell the lecturer that AI was used\? Why or why not\?/);
-      }
+      await waitFor("!state.activities[1].dialoguePending", 'Activity 2 Maya reply', 128000);
+      assert.equal(await evaluate('state.activities[1].dialogue.length'), count + 1,
+        await evaluate("document.querySelector('#activity2DialogueStatus').textContent"));
+    };
+    if (index === 2) {
+      await evaluate(`(() => {
+        const original = window.fetch;
+        window.fetch = (...args) => {
+          if (args[0] !== '/api/activity2/maya') return original(...args);
+          window.fetch = original;
+          return Promise.resolve(Response.json({error: 'Maya is unavailable.'}, {status: 503}));
+        };
+      })()`);
+      await click('#sendActivity2Dialogue');
+      await waitFor("!document.querySelector('#activity2WrittenMode').hidden", 'written answer fallback');
+      assert.equal(await evaluate("document.querySelector('#activity2Message').value"), advice);
+      await click('#activity2WrittenMode');
     }
+    await sendMaya(advice);
+    assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /5 of 6/);
+    assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you tell the lecturer that AI was used\?/);
+    assert.equal(await reflectionLocked(), true);
+    if (index === 0) {
+      await sendMaya('is that even allowed?');
+      assert.equal(await reflectionLocked(), true);
+      assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), false);
+      assert.deepEqual(await evaluate('Object.keys(state.activities[1].dialogue.at(-1).evidence)'), []);
+      assert.match(await evaluate("state.activities[1].dialogue.at(-1).reply || state.activities[1].dialogue.at(-1).next_prompt"),
+        /depends|unknown|not specified|don.t know|do not know/i);
+    }
+    if (index === 1) {
+      await sendMaya(disclosureReply);
+    } else {
+      await sendMaya(disclosure);
+      assert.equal(await reflectionLocked(), true);
+      assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Why or why not\?/);
+      await sendMaya(reason);
+    }
+    assert.equal(await reflectionLocked(), false);
     assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), true);
     if (index === 0) await capture('activity2-desktop-dialogue');
     await click('#acceptActivity2Dialogue');
@@ -364,12 +402,19 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v8');
+    assert.equal(detail.session.client_version, 'story-client-v9');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'opened_tool').length, index < 2 ? 1 : 0);
-    assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 2);
-    assert.equal(detail.dialogue_turns.length, 8);
+    assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 3);
+    const dialogueStudentTurns = detail.dialogue_turns.filter((turn) => turn.role === 'student');
+    assert.equal(dialogueStudentTurns.length, index === 0 ? 4 : index === 1 ? 2 : 3);
+    if (index < 2) assert.ok(detail.dialogue_turns.some((turn) => turn.response_source === 'live'));
+    if (index === 0) {
+      const clarification = dialogueStudentTurns.find((turn) => turn.content === 'is that even allowed?');
+      assert.ok(clarification);
+      assert.equal(detail.decisions.some((decision) => decision.source_turn_id === clarification.turn_id), false);
+    }
     assert.equal(detail.decisions.find((decision) => decision.decision_type === 'stated_advice').selected_option_label, ADVICE[index % ADVICE.length]);
     assert.equal(detail.turns.length, index === 0 ? 6 : 0);
     assert.ok(detail.turns.every((turn) => !turn.simulated && /^qwen/i.test(turn.model_name)));
