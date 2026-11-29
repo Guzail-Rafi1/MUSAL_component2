@@ -1,10 +1,14 @@
 """End-to-end tests for the normalized Component 2 research system."""
+import base64
 import io
 import json
 import sqlite3
 import sys
+import threading
 import unittest
 import uuid
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -97,7 +101,7 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(messages[-2]['content'], '[REDACTED EMAIL]')
         self.assertEqual(messages[-1]['content'], 'Remember the clock?')
         with patch.object(run, 'qwen_chat', return_value=('Short answer.', run.MODEL)) as academic:
-            run.call_ollama('What can I verify?', [], 2)
+            run.academic_reply('What can I verify?', [], 2)
         self.assertNotIn('You are Maya', academic.call_args.args[0][0]['content'])
 
     def test_qwen_requires_a_complete_nonempty_reply(self):
@@ -120,7 +124,7 @@ class Component2ResearchTests(unittest.TestCase):
         from types import SimpleNamespace
         for route, model_call, payload in (
             ('/api/maya', 'maya_reply', {'scene': 'phone', 'message': 'Where should I go?', 'history': []}),
-            ('/api/ai', 'call_ollama', {
+            ('/api/ai', 'academic_reply', {
                 'activity_id': 1, 'prompt': 'A fictional question', 'history': [],
                 'session_code': str(uuid.uuid4()), 'conversation_id': 'C2A1_OUTAGE_TEST',
                 'turn_id': 'C2A1_OUTAGE_TEST-T1'
@@ -132,6 +136,109 @@ class Component2ResearchTests(unittest.TestCase):
                 run.Handler.do_POST(handler)
             self.assertEqual(results[0][0], 503)
             self.assertEqual(set(results[0][1]), {'error'})
+
+    def test_openai_demo_requires_password_and_preserves_academic_provenance(self):
+        password = 'a-demo-password-for-testing'
+        credential = 'Basic ' + base64.b64encode(f'demo:{password}'.encode()).decode()
+        posted = []
+
+        def fake_openai(request, timeout):
+            self.assertEqual(request.full_url, 'https://api.openai.com/v1/chat/completions')
+            self.assertEqual(request.headers['Authorization'], 'Bearer unit-test-token')
+            payload = json.loads(request.data)
+            self.assertIs(payload['store'], False)
+            self.assertEqual(payload['model'], run.OPENAI_MODEL)
+            posted.append(payload)
+            return io.BytesIO(json.dumps({
+                'model': 'gpt-4.1-mini-2025-04-14',
+                'choices': [{'finish_reason': 'stop', 'message': {'content': 'A fictional reply.'}}]
+            }).encode())
+
+        with (patch.multiple(run, CHAT_PROVIDER='openai', OPENAI_API_KEY='unit-test-token',
+                             DEMO_PASSWORD=password, APPROVED=False, ADMIN_KEY=''),
+              patch.object(run.urllib.request, 'urlopen', side_effect=fake_openai),
+              ThreadingHTTPServer(('127.0.0.1', 0), run.Handler) as server):
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+
+            def request(method, path, *, authorised=False, data=None, content_type='application/json'):
+                headers = {'Content-Type': content_type}
+                if authorised:
+                    headers['Authorization'] = credential
+                conn = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+                try:
+                    conn.request(method, path, body=json.dumps(data) if data is not None else None, headers=headers)
+                    result = conn.getresponse()
+                    raw = result.read()
+                    return result.status, raw
+                finally:
+                    conn.close()
+
+            try:
+                self.assertEqual(request('GET', '/')[0], 401)
+                self.assertEqual(request('HEAD', '/app.js')[0], 401)
+                self.assertEqual(request('GET', '/', authorised=True)[0], 200)
+                self.assertEqual(request('GET', '/api/research/overview', authorised=True)[0], 403)
+                status, data = request('GET', '/api/status')
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(data)['model_connection'], 'configured')
+                phone = {'scene': 'phone', 'message': 'All good?', 'history': [
+                    {'role': 'user', 'content': 'test@example.test sk-proj-fictitious-unusable-test-token'}
+                ]}
+                self.assertEqual(request('POST', '/api/maya')[0], 401)
+                self.assertEqual(request('POST', '/api/ai')[0], 401)
+                self.assertEqual(request('POST', '/api/maya', authorised=True, content_type='text/plain')[0], 415)
+                self.assertEqual(posted, [])
+                status, data = request('POST', '/api/maya', authorised=True, data=phone)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(data)['text'], 'A fictional reply.')
+                self.assertIn('You are Maya', posted[0]['messages'][0]['content'])
+                self.assertEqual(posted[0]['messages'][1]['content'], '[REDACTED EMAIL] [REDACTED KEY]')
+
+                record = self.fixtures[0]
+                record['client_version'] = run.LIVE_CLIENT_VERSION
+                for activity in record['activities']:
+                    conversation = activity['conversation_id']
+                    prompt_id = f'{conversation}-T1'
+                    status, data = request('POST', '/api/ai', authorised=True, data={
+                        'activity_id': activity['id'], 'prompt': 'A fictional question', 'history': [],
+                        'session_code': record['session_code'], 'conversation_id': conversation, 'turn_id': prompt_id,
+                        'document_context': 'Fictional report draft',
+                    })
+                    self.assertEqual(status, 200)
+                    answer = json.loads(data)
+                    self.assertIs(answer['simulated'], False)
+                    self.assertNotIn('You are Maya', posted[-1]['messages'][0]['content'])
+                    self.assertNotIn(record['session_code'], json.dumps(posted[-1]))
+                    self.assertEqual(answer['accepted_document_context'], 'Fictional report draft' if activity['id'] == 1 else '')
+                    activity['turns'] = [
+                        {'role': 'user', 'turn_id': prompt_id, 'content': answer['accepted_prompt'],
+                         'model': answer['model'], 'document_context': answer['accepted_document_context']},
+                        {'role': 'assistant', 'turn_id': f'{conversation}-T2', 'content': answer['text'], 'model': answer['model'],
+                         'follow_up_to_turn_id': prompt_id, 'exchange_proof': answer['exchange_proof']},
+                    ]
+                self.store.submit(run.normalise_payload(record), analysis_enabled=False)
+                detail = self.store.session_detail(record['session_code'])
+                self.assertEqual([row['ai_tool'] for row in detail['activities']], ['OpenAI API'] * 2)
+                self.assertEqual([row['ai_response_source'] for row in detail['summaries']], ['real_openai'] * 2)
+                with patch.object(run, 'APPROVED', True):
+                    with self.assertRaisesRegex(ValueError, 'requires local Qwen'):
+                        run.normalise_payload(record)
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+
+    def test_openai_cannot_run_in_approved_mode_or_without_demo_secrets(self):
+        with patch.multiple(run, CHAT_PROVIDER='openai', APPROVED=True):
+            with self.assertRaisesRegex(SystemExit, 'synthetic demo'):
+                run.initialise()
+            with patch.object(run.urllib.request, 'urlopen') as upstream:
+                with self.assertRaises(ValueError):
+                    run.openai_chat([], 96, .5)
+                upstream.assert_not_called()
+        with patch.multiple(run, CHAT_PROVIDER='openai', APPROVED=False, OPENAI_API_KEY='', DEMO_PASSWORD=''):
+            with self.assertRaisesRegex(SystemExit, 'OPENAI_API_KEY'):
+                run.initialise()
 
     def test_live_client_rejects_fabricated_or_changed_turns(self):
         record = json.loads(json.dumps(self.fixtures[0]))

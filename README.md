@@ -4,7 +4,7 @@ MASUL Component 2 is a screen-by-screen campus story with a normalized research 
 
 The participant flow runs from consent through the looping alarm, Maya’s messages, breakfast, transport and the library. Every scene has a short navigation tip. The side clock advances with the story and shows the fictional time remaining after the deadline reveal. It never blocks progress. The library dialogue opens Activity 1 directly in the laptop, with separate Assignment, Document, AI chat and Resources tabs. Each activity requires the fictional response and its four protocol reflections before final privacy review. AI chat is optional in the synthetic demo. Approved research mode requires a live exchange in each activity.
 
-Maya uses the local model with separate character and scene instructions. The phone and library chats share recent messages held in browser memory. Navigation pop-ups explain controls and can be dismissed. Maya’s conversation, UI events, story selections and fictional clock are excluded from the research record. When the participant sends a message to the Activity 1 assistant, the record retains the exact de-identified fictional draft context supplied with the prompt. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
+Maya uses separate character and scene instructions. The phone and library chats share recent messages held in browser memory. Navigation pop-ups explain controls and can be dismissed. Maya’s conversation, UI events, story selections and fictional clock are excluded from the research record. When the participant sends a message to the Activity 1 assistant, the record retains the exact de-identified fictional draft context supplied with the prompt. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
 
 > **Status:** synthetic/demo-only. The redesigned interface and additional instrument fields still require PI review and any necessary HREC amendment before live use. See [the protocol review](PROTOCOL_REVIEW_STATUS.md).
 
@@ -30,6 +30,8 @@ The fixture includes a two-activity multi-prompt session, a clearly scripted ses
 ## Qwen and automated summaries
 
 Both chats use the configured local Ollama endpoint (`http://127.0.0.1:11434`) and model (`qwen2.5:3b`) by default. Start Ollama and install that model, or set `MASUL_OLLAMA_MODEL` to another local Qwen model. If generation fails, the participant sees a retry message and the attempt creates no exchange. Submitted AI turns are verified against signed live replies. Exchange proofs are discarded before storage and export. Earlier synthetic fixtures remain identifiable in the Researcher dashboard.
+
+For a password-protected synthetic demo on Render, both chats can use OpenAI. Follow the [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-private-synthetic-demo). Approved research mode requires local Qwen.
 
 Research summary generation is disabled by default pending approval. Once the PI has approved local Qwen processing, enable it before starting the server:
 

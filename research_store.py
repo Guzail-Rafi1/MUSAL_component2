@@ -103,7 +103,9 @@ def activity_observation(activity, ai_use_required=None):
     if real_responses and scripted_responses:
         response_source = 'mixed_real_and_scripted'
     elif real_responses:
-        response_source = 'real_qwen'
+        response_sources = {'real_openai' if turn.get('model', '').startswith('gpt-') else 'real_qwen'
+                            for turn in real_responses}
+        response_source = response_sources.pop() if len(response_sources) == 1 else 'mixed_live_providers'
     elif scripted_responses:
         response_source = 'scripted_demo'
     else:

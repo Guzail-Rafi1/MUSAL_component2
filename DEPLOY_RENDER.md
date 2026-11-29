@@ -49,7 +49,24 @@ Never commit either value to GitHub.
 | `MASUL_GOOGLE_SHEETS_SECRET` | The exact value of the Apps Script `MASUL_WEBHOOK_SECRET` Script Property |
 | `MASUL_ADMIN_KEY` | A separate strong private password for the Researcher dashboard |
 
-### Connect the live AI service
+### Use OpenAI in the private synthetic demo
+
+Open your existing **MUSAL_component2** service, then choose **Environment → Add Environment Variable**. Set all of these values before you choose **Save and deploy**.
+
+| Variable | Value |
+|---|---|
+| `MASUL_CHAT_PROVIDER` | `openai` |
+| `OPENAI_API_KEY` | A fresh API key created in your OpenAI project |
+| `MASUL_DEMO_PASSWORD` | A separate, randomly generated password of at least 16 characters. Use Render’s **Generate** button. |
+| `MASUL_APPROVED` | `0` |
+
+Open the deployed site over HTTPS after the deploy finishes. At the browser login prompt, use username `demo` and your `MASUL_DEMO_PASSWORD`. The Researcher dashboard still uses its own `MASUL_ADMIN_KEY`. Try a fictional message to Maya and a fictional prompt in each activity.
+
+The demo uses `gpt-4.1-mini` for both chats. OpenAI receives the fictional conversation and any Activity 1 draft context shared with the assistant. Use this configuration for synthetic testing only. The API key belongs in Render’s server environment. Keep it out of Git, browser code and shared messages. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
+
+For OpenAI, `/api/status` reports `model_connection: configured` after the server loads the settings. An actual chat reply confirms access. If the chat returns an error, the Render logs report the upstream HTTP status without the key or message. HTTP `401` usually indicates an invalid key. HTTP `429` can indicate depleted quota or a request limit.
+
+### Connect a private Ollama service
 
 Open the MASUL service in Render and select **Environment**. Add these values, then choose **Save and deploy**:
 

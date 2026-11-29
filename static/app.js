@@ -23,7 +23,7 @@ function randomId() {
 
 function newActivity(id) {
   return {
-    id, scenario: ACTIVITIES[id].scenario, tool: 'Qwen via Ollama',
+    id, scenario: ACTIVITIES[id].scenario,
     conversation_id: `C2A${id}_${randomId().replaceAll('-', '')}`,
     completion_status: 'incomplete', decisions: [], turns: [], task_response: '',
     reflections: ['', '', '', ''], selfcheck: false, tab: 'brief'
@@ -138,6 +138,7 @@ function renderBody(scene) {
         <div class="action-row">${button('Start the day', 'openConsent')}${button('Participant information', 'openStudyInfo', 'button-secondary')}</div>`;
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
+        <p class="small-note" data-external-demo-notice ${state.status.external_demo_chat ? '' : 'hidden'}>In this private demo, chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
         ${check('eligibility', eligibilityLabel())}
         ${check('consent', 'I have read the participant information, understand participation is voluntary and non-assessed, and consent to the Component 2 activities and submission of the de-identified interaction records.')}
@@ -473,7 +474,7 @@ async function sendAI(activity, root, signal) {
   input.readOnly = true;
   status.textContent = 'The assistant is working on your reply…';
   const slow = setTimeout(() => {
-    if (!signal.aborted) status.textContent = 'The local model may still be loading. You can keep working in Document.';
+    if (!signal.aborted) status.textContent = 'The reply is taking a little longer. You can keep working in Document.';
   }, 12000);
   renderHistory(activity, root, prompt);
   window.MASULAudio?.setConversationActive(true);
@@ -563,7 +564,7 @@ function approvedResearchPayload() {
     protocol_version: state.status.protocol_version || 'component2-protocol-v1.0-interface-adaptation-pending-pi-review',
     client_version: CLIENT_VERSION,
     activities: state.activities.map((activity) => ({
-      id: activity.id, scenario: activity.scenario, tool: activity.tool, conversation_id: activity.conversation_id,
+      id: activity.id, scenario: activity.scenario, conversation_id: activity.conversation_id,
       completion_status: activity.completion_status, decisions: activity.decisions, turns: activity.turns,
       task_response: {text: activity.task_response, redaction_count: 0}, reflections: activity.reflections, selfcheck: activity.selfcheck
     }))
@@ -631,6 +632,7 @@ fetch('/api/status').then((response) => response.ok ? response.json() : null).th
   if (status) state.status = status;
   $('#connectionStatus').textContent = state.status.demo ? 'Demo' : 'Component 2';
   $('#footerMode').textContent = state.status.demo ? 'MASUL · Synthetic demo' : 'MASUL · Component 2';
+  document.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = !state.status.external_demo_chat; });
   const eligibilityCopy = $('#eligibility + span');
   if (eligibilityCopy) eligibilityCopy.textContent = eligibilityLabel();
 }).catch(() => { /* The demo label stays visible when the status endpoint is unreachable. */ });

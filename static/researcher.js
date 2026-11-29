@@ -61,6 +61,10 @@
     const session = data.session;
     const summaries = data.summaries.map((item) => ({
       ...item,
+      ai_response_source: item.ai_response_source?.startsWith('real_') ? 'Live AI' : ({
+        mixed_live_providers: 'Multiple live AI providers', scripted_demo: 'Scripted demo',
+        mixed_real_and_scripted: 'Live and scripted', no_saved_response: 'No saved reply'
+      })[item.ai_response_source],
       counts: `${item.student_prompt_count} prompt(s) · ${item.ai_response_count} response(s) · ${item.follow_up_prompt_count} follow-up(s)`,
       combined: [item.prompt_summary,item.output_summary,item.interaction_summary,item.ai_use_summary,item.assignment_comparison_summary].filter(Boolean).join('\n\n')
     }));
