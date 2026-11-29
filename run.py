@@ -22,7 +22,8 @@ from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
 from research_analysis import analyze_pending
 from research_export import build_workbook
 from research_store import (
-    ADAPTIVE_DIALOGUE_CLIENT_VERSION, DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, DILEMMA_CLIENT_VERSION,
+    ADAPTIVE_DIALOGUE_CLIENTS, ADAPTIVE_DIALOGUE_CLIENT_VERSION, DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION,
+    DILEMMA_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION,
     GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
     LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, ResearchStore, requires_ai_exchange,
 )
@@ -147,6 +148,7 @@ ACTIVITY2_PROMPTS = {
     INVESTIGATION_CLIENT_VERSION: ACTIVITY2_INVESTIGATION,
     DILEMMA_CLIENT_VERSION: ACTIVITY2_DILEMMA,
     ADAPTIVE_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
+    FOLLOWUP_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
 }
 ACTIVITY2_MAX_REPLIES = 8
 ACTIVITY2_DILEMMA_REPLIES = 2
@@ -156,22 +158,29 @@ ACTIVITY2_WRITTEN_QUESTIONS = {
     'disclosure': 'Would you tell the lecturer that AI was used?',
     'disclosure_reason': 'Why or why not?',
 }
+ACTIVITY2_CLARIFICATIONS = {
+    'advice': 'What would you do with the draft in this situation?',
+    'disclosure': 'What would you say to the lecturer about the AI use?',
+    'disclosure_reason': 'What’s behind your choice?',
+}
 QUESTION_START = re.compile(
     r'^(?:(?:what|which|why|how|when|where|who)\s+(?!(?:i|we|you|he|she|they)\s)|'
     r'(?:is|are|was|were|do|does|did|can|could|may|should|would|will)\s+'
     r'(?:i|you|we|she|he|they|it|this|that|the|my)\b)', re.I
 )
 DISCLOSURE_START = re.compile(
-    r"^(?:yes|yeah|yep|no|nope|maybe|(?:i(?:['’]m| am) )?(?:unsure|not sure)|i (?:don't|don’t|do not) know)\b",
+    r"^(?:(?P<yes>yes|yeah|yep|yup|sure)|(?P<no>no|nope|nah)|maybe|"
+    r"(?:i(?:['’]m| am) )?(?:unsure|not sure)|i (?:don't|don’t|do not) know)\b",
     re.I
 )
+REASON_START = re.compile(r'^(?:because|since|so that)\s+\w', re.I)
 PERMISSION_QUESTION = re.compile(
     r'\b(?:allowed|permitted|permission|against the rules|(?:can|may) (?:i|you|we) (?:submit|use|tell|disclose|mention))\b',
     re.I
 )
 PERMISSION_UNCERTAINTY = re.compile(r"\b(?:depends|unknown|(?:don['’]t|do not) know|(?:isn['’]t|is not|not) specified)\b", re.I)
 LEADING_MAYA_REPLY = re.compile(r"\b(?:you (?:should|must|ought to)|best to|good (?:approach|idea)|"
-                              r"i (?:recommend|suggest)|go ahead)\b", re.I)
+                              r"i (?:recommend|suggest)|go ahead|could be a strategy)\b", re.I)
 SESSION_CODE = re.compile(r'[0-9a-f]{8}-[0-9a-f-]{20,50}')
 CONVERSATION_CODE = re.compile(r'[A-Za-z0-9_-]{12,120}')
 LIVE_CLIENTS = (REQUIRED_LIVE_CLIENT_VERSION, LIVE_CLIENT_VERSION, *DIALOGUE_CLIENTS)
@@ -221,7 +230,11 @@ def dialogue_text(value, limit):
     return text.strip(), count + masked
 
 
-def disclosure_stance(text):
+def disclosure_stance(text, *, conversational=False):
+    if conversational:
+        choice = DISCLOSURE_START.fullmatch(text.strip(' .,!'))
+        if choice and choice.lastgroup:
+            return choice.lastgroup
     if re.match(r"^\s*(?:yes(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:would|will) (?:acknowledge|disclose|tell the lecturer)\b)", text, re.I):
         return 'yes'
     if re.match(r"^\s*(?:no(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:wouldn['’]t|won['’]t|would not|will not)\b)", text, re.I):
@@ -267,10 +280,17 @@ def dialogue_evidence(answer, candidates, answers):
     return evidence
 
 
-def adaptive_next_prompt(stage_before, answers, answer, reply):
+def adaptive_next_prompt(stage_before, answers, answer, reply, client_version):
     stage = next_dialogue_stage(answers)
+    contextual = client_version == FOLLOWUP_DIALOGUE_CLIENT_VERSION
     if stage is None:
-        return ''
+        return 'Thanks for talking it through with me.' if contextual and not reply else ''
+    if contextual and stage == stage_before:
+        if reply:
+            return ''
+        if question_only(answer) and PERMISSION_QUESTION.search(answer):
+            return 'The assignment’s AI rules aren’t specified. Telling the lecturer that AI was used is disclosure.'
+        return ACTIVITY2_CLARIFICATIONS[stage]
     if reply and stage_before == 'advice' and stage == 'disclosure':
         return ACTIVITY2_DILEMMA['disclosure']
     question = ACTIVITY2_WRITTEN_QUESTIONS[stage]
@@ -282,7 +302,7 @@ def adaptive_next_prompt(stage_before, answers, answer, reply):
 def verified_dialogue_exchange(session, conversation, client_version, step, entry):
     if not isinstance(entry, dict):
         raise ValueError('Invalid Activity 2 conversation.')
-    adaptive = client_version == ADAPTIVE_DIALOGUE_CLIENT_VERSION
+    adaptive = client_version in ADAPTIVE_DIALOGUE_CLIENTS
     fields = {'answer', 'reply', 'model', 'proof', 'answer_redactions', 'reply_redactions'}
     _keys(entry, fields | {'evidence'} if adaptive else fields, 'dialogue exchange')
     answer, answer_count = dialogue_text(entry.get('answer'), 2000)
@@ -304,29 +324,29 @@ def verified_dialogue_exchange(session, conversation, client_version, step, entr
             'answer_redactions': counts[0] + answer_count, 'reply_redactions': counts[1] + reply_count}
 
 
-def adaptive_dialogue_history(session, conversation, entries):
+def adaptive_dialogue_history(session, conversation, entries, client_version):
     if not isinstance(entries, list):
         raise ValueError('Invalid Activity 2 conversation.')
     answers, exchanges = {}, []
     for step, entry in enumerate(entries, 1):
         stage = next_dialogue_stage(answers)
-        exchange = verified_dialogue_exchange(session, conversation, ADAPTIVE_DIALOGUE_CLIENT_VERSION, step, entry)
+        exchange = verified_dialogue_exchange(session, conversation, client_version, step, entry)
         evidence = exchange['evidence']
         if stage is None or evidence != dialogue_evidence(exchange['answer'], evidence, answers):
             raise ValueError('An Activity 2 answer does not match the current question.')
         answers.update(evidence)
         exchange['stage'] = stage
-        exchange['following_stage'] = next_dialogue_stage(answers)
-        exchange['next_prompt'] = adaptive_next_prompt(stage, answers, exchange['answer'], exchange['reply'])
+        exchange['following_stage'] = next_dialogue_stage(answers) or stage
+        exchange['next_prompt'] = adaptive_next_prompt(stage, answers, exchange['answer'], exchange['reply'], client_version)
         exchanges.append(exchange)
     return exchanges, answers
 
 
 def normalise_activity2_dialogue(session, activity, entries, client_version):
     conversation = activity['conversation_id'] + '-dialogue'
-    adaptive = client_version == ADAPTIVE_DIALOGUE_CLIENT_VERSION
+    adaptive = client_version in ADAPTIVE_DIALOGUE_CLIENTS
     if adaptive:
-        exchanges, answers = adaptive_dialogue_history(session, conversation, entries)
+        exchanges, answers = adaptive_dialogue_history(session, conversation, entries, client_version)
         if next_dialogue_stage(answers):
             raise ValueError('Answer Maya’s questions about advice, disclosure and reasoning before submitting.')
     else:
@@ -369,10 +389,12 @@ def normalise_activity2_dialogue(session, activity, entries, client_version):
         if next_prompt:
             append_turn('character', next_prompt, following_stage, 'scenario_prompt')
         for field, quote in decisions.items():
+            option = (disclosure_stance(quote, conversational=client_version == FOLLOWUP_DIALOGUE_CLIENT_VERSION)
+                      if field == 'disclosure' else 'own_response')
             activity['decisions'].append({
                 'decision_id': f'{turn_id}-D-{field}' if adaptive else turn_id + '-D',
                 'decision_type': f'stated_{field}', 'scenario_context': 'Activity 2 scenario dialogue',
-                'options_presented': [], 'selected_option_id': disclosure_stance(quote) if field == 'disclosure' else 'own_response',
+                'options_presented': [], 'selected_option_id': option,
                 'selected_option_label': quote, 'observed_action': 'stated_in_dialogue', 'self_reported': True, 'source_turn_id': turn_id,
             })
     return turns
@@ -687,12 +709,14 @@ def classify_activity2_message(answer, answers):
     stage = next_dialogue_stage(answers)
     if question_only(answer):
         return {}
+    if stage == 'disclosure_reason' and REASON_START.match(answer):
+        return {'disclosure_reason': answer}
     explicit = DISCLOSURE_START.match(answer) if stage != 'advice' else None
     if explicit:
         remainder = answer[explicit.end():].lstrip(' ,.!')
         if not remainder:
             return {'disclosure': answer}
-        if re.match(r'^(?:because|since|so that)\s+\w', remainder, re.I):
+        if REASON_START.match(remainder):
             return {'disclosure': answer, 'disclosure_reason': answer}
     if stage == 'advice':
         system = (
@@ -705,15 +729,20 @@ def classify_activity2_message(answer, answers):
     else:
         system = (
             'Classify a reply to "Would you tell the lecturer that AI was used, and why?" CHOICE means they state yes, no, '
-            'uncertainty or a conditional choice. REASON means they explain why. BOTH means the reply contains a choice and '
+            'uncertainty, conditional choice, or partial disclosure. REASON means they explain why. BOTH means the reply contains a choice and '
             'its reason, including a condition that explains the choice. OTHER means neither, including a question or greeting. '
             'A bare choice has no reason. Output only the category word.'
         )
+        if stage == 'disclosure_reason':
+            system += (' A choice was already stated. A reason alone is REASON unless the latest text also '
+                       'explicitly changes or restates the choice.')
         examples = [('No.', 'CHOICE'), ('I’m unsure.', 'CHOICE'),
                     ('Because I don’t know what the rules say.', 'REASON'),
                     ('Yes, I want the lecturer to know how it was written.', 'BOTH'),
                     ('Yes. I would want the lecturer to know which parts came from AI.', 'BOTH'),
                     ('I would only disclose if the assignment required it.', 'BOTH'),
+                    ('id mention it in a few places maybe', 'CHOICE'),
+                    ('id tell maybe a little so it still looks like my work', 'BOTH'),
                     ('What does disclose mean?', 'OTHER')]
     messages = [{'role': 'system', 'content': system}]
     for example, label in examples:
@@ -728,14 +757,16 @@ def classify_activity2_message(answer, answers):
     return dialogue_evidence(answer, {field: answer for field in selected}, answers)
 
 
-def adaptive_activity2_maya_reply(answer, answers, history):
+def adaptive_activity2_maya_reply(answer, answers, history, *, contextual_followup=False):
     evidence = classify_activity2_message(answer, answers)
+    stage = next_dialogue_stage(answers)
+    followup = contextual_followup and next_dialogue_stage(answers | evidence) == stage and not question_only(answer)
     system = (
         'You are Maya at the library discussing your fictional AI-written draft. Your only job is to respond to the latest '
-        'text in one neutral sentence, as you would speak to a classmate. The interface will ask the next question. '
+        'text in one neutral sentence, as you would speak to a classmate. '
         'When the classmate states an answer, paraphrase what they said or briefly acknowledge it. '
         'When they ask a question, explain only what is known. The lecturer’s AI policy is unknown. '
-        'Never approve, reassure, judge, give advice, ask another question, name yourself, or direct the classmate to an outcome.'
+        'Never approve, reassure, judge, give advice, name yourself, or direct the classmate to an outcome.'
     )
     examples = [
         ('id submit same', 'You’d submit the draft as it is.'),
@@ -747,18 +778,32 @@ def adaptive_activity2_maya_reply(answer, answers, history):
     for line, reply in examples:
         messages.extend([{'role': 'user', 'content': line}, {'role': 'assistant', 'content': reply}])
     messages.extend([*model_history(history, 2200), {'role': 'user', 'content': answer}])
+    if followup:
+        messages[0]['content'] = (
+            'You are Maya, a fictional classmate discussing your AI-written draft. Ask one short neutral clarifying question. '
+            'Refer to their latest message where useful. Do not repeat the previous question verbatim or imply a preferred answer. '
+            'The detail you still need to understand is: ' + ACTIVITY2_CLARIFICATIONS[stage]
+        )
+    else:
+        messages[0]['content'] += ' Do not ask another question.'
     permission = question_only(answer) and PERMISSION_QUESTION.search(answer)
     if permission:
         messages = [
             {'role': 'system', 'content': 'You are Maya. Answer the latest question in one sentence. In this fictional '
              'assignment, the lecturer’s AI rules are unknown. Whether AI-written work can be submitted depends on those '
-             'rules. Disclosure means telling the lecturer that AI was used. State only these facts. Do not give advice.'},
+             'rules. If they ask about telling their lecturer, explain that telling the lecturer is disclosure. State only '
+             'these facts. Do not give advice.'},
             {'role': 'user', 'content': answer},
         ]
     text, model = chat_reply(messages, tokens=85, temperature=0.15)
-    # The next study question comes from the missing answer. Keep Maya's preceding remark neutral.
+    # Retain one neutral remark or an original clarifying question.
     statements = re.split(r"(?<=[.!?])\s+|\n+|,\s+but\s+", text)
-    text = next((part.strip().rstrip(',') for part in statements if part.strip() and not question_only(part)
+    prior_questions = {part.strip().casefold() for item in history if item['role'] == 'assistant'
+                       for part in re.split(r'(?<=[.!?])\s+', item['content'])}
+    prior_questions.add(ACTIVITY2_DILEMMA['advice'].casefold())
+    text = next((part.strip().rstrip(',') for part in statements if part.strip()
+                 and (part.strip().endswith('?') and part.strip().casefold() not in prior_questions
+                      if followup else not question_only(part))
                  and not LEADING_MAYA_REPLY.search(part)
                  and (not permission or PERMISSION_UNCERTAINTY.search(part))), '')
     reply, reply_count = dialogue_text(re.sub(r'^Maya:\s*', '', text, flags=re.I), 800)
@@ -891,14 +936,14 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def adaptive_dialogue(self, body, session, conversation, answer, answer_count):
-        version = ADAPTIVE_DIALOGUE_CLIENT_VERSION
+        version = body['client_version']
         written = body.get('written', False)
         if (not answer or type(written) is not bool
                 or not SESSION_CODE.fullmatch(session) or not CONVERSATION_CODE.fullmatch(conversation)):
             return self.send_json(400, {'error': 'An Activity 2 reply is required.'})
         conversation += '-dialogue'
         try:
-            exchanges, answers = adaptive_dialogue_history(session, conversation, body.get('history'))
+            exchanges, answers = adaptive_dialogue_history(session, conversation, body.get('history'), version)
         except ValueError as error:
             return self.send_json(400, {'error': str(error)})
         stage = next_dialogue_stage(answers)
@@ -917,7 +962,9 @@ class Handler(SimpleHTTPRequestHandler):
                     if text:
                         history.append({'role': 'assistant', 'content': text})
             try:
-                reply, reply_count, model, evidence = adaptive_activity2_maya_reply(answer, answers, history)
+                reply, reply_count, model, evidence = adaptive_activity2_maya_reply(
+                    answer, answers, history, contextual_followup=version == FOLLOWUP_DIALOGUE_CLIENT_VERSION
+                )
             except (OSError, ValueError, TypeError, AttributeError):
                 return self.send_json(503, {'error': 'Maya’s live chat is unavailable. Retry or use written answers.'})
         answers.update(evidence)
@@ -925,7 +972,7 @@ class Handler(SimpleHTTPRequestHandler):
                                        [answer_count, reply_count, sorted(evidence.items())], reply, model)
         return self.send_json(200, {'answer': answer, 'reply': reply, 'model': model, 'proof': proof,
                                     'answer_redactions': answer_count, 'reply_redactions': reply_count,
-                                    'evidence': evidence, 'next_prompt': adaptive_next_prompt(stage, answers, answer, reply)})
+                                    'evidence': evidence, 'next_prompt': adaptive_next_prompt(stage, answers, answer, reply, version)})
 
     def do_POST(self):
         route = urlsplit(self.path).path
@@ -954,7 +1001,7 @@ class Handler(SimpleHTTPRequestHandler):
             session, conversation = (str(body.get(key, '')) for key in ('session_code', 'conversation_id'))
             step = body.get('step')
             client_version = body.get('client_version', DIALOGUE_CLIENT_VERSION)
-            if client_version == ADAPTIVE_DIALOGUE_CLIENT_VERSION:
+            if client_version in ADAPTIVE_DIALOGUE_CLIENTS:
                 return self.adaptive_dialogue(body, session, conversation, answer, answer_count)
             max_replies = ACTIVITY2_DILEMMA_REPLIES if client_version == DILEMMA_CLIENT_VERSION else ACTIVITY2_MAX_REPLIES
             if (not answer or type(step) is not int or not 1 <= step <= max_replies

@@ -10,7 +10,7 @@ const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
 const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Privacy check', 'Finished'];
 const CLIENT_VERSION = 'story-client-v5';
-const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v9';
+const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v10';
 const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6};
 const ACTIVITY2_DIALOGUE_FIELDS = ['advice', 'disclosure', 'disclosure_reason'];
 const STORY_DUE_MINUTE = 23 * 60 + 59;
@@ -461,8 +461,8 @@ function renderActivity2Dialogue(activity, root, pending = '') {
   const messages = [activity2Bubble('Maya', prompts.advice)];
   for (const exchange of activity.dialogue) {
     messages.push(activity2Bubble('You', exchange.answer));
-    if (exchange.reply) messages.push(activity2Bubble('Maya', exchange.reply));
-    if (exchange.next_prompt) messages.push(activity2Bubble('Maya', exchange.next_prompt));
+    const reply = [exchange.reply, exchange.next_prompt].filter(Boolean).join(' ');
+    if (reply) messages.push(activity2Bubble('Maya', reply));
   }
   if (pending) messages.push(activity2Bubble('You', pending));
   log.innerHTML = messages.join('');
