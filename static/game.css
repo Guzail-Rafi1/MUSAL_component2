@@ -191,10 +191,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .laptop .chat-turn p { margin: .18rem 0 0; line-height: 1.5; }
 .laptop .chat-compose { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; }
 .laptop .chat-compose textarea { min-height: 2.75rem; }
-.laptop .activity2-opening { margin: 0; border: 1px solid #c8b3de; }
-.activity2-options { display: flex; flex-wrap: wrap; gap: .4rem; margin: .7rem 0; }
-.activity2-options button { padding: .45rem .75rem; }
-.laptop .activity2-thread { height: auto; min-height: 0; max-height: min(39dvh, 17rem); overflow: auto; margin: 0 0 .6rem; }
 .laptop-footer { border-top: 1px solid var(--stroke); justify-content: flex-end; }
 .laptop-footer p { margin: 0 auto 0 0; color: #e4d3f3; font-size: .875rem; }
 .laptop-footer .button-main { flex-shrink: 0; }
@@ -334,4 +330,132 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .library-conversation .maya-compose textarea::placeholder { color: #f3e6ff; }
 @media (max-width: 580px) {
   :is(.screen-alarm, .screen-phone, .screen-bridge) .screen-content { align-self: start; margin-block: 0; padding-block-start: 1.25rem; }
+}
+
+/* Activity 2 moves from the library scene into the draft, workspace and conversation. */
+.activity2-screen {
+  --a2-panel: #191329f5;
+  --a2-surface: #2b2140;
+  --a2-outline: #a98acd69;
+  --a2-muted: #dfcee9;
+  color: var(--ink);
+}
+.activity2-screen:not(.screen-bridge)::before {
+  background: radial-gradient(ellipse at 70% 15%, #392452b8, #130e20f1 78%), linear-gradient(0deg, #120b1ed9, #1710286e);
+}
+.activity2-screen .scene-panel {
+  width: min(100%, 53rem); margin-inline: auto; min-width: 0; color: var(--ink);
+  background: var(--a2-panel); border: 1px solid var(--a2-outline); border-radius: 1.35rem;
+  padding: clamp(1rem, 3vw, 2rem); box-shadow: 0 22px 70px #0b061975;
+}
+.activity2-screen .scene-chapter { color: #d8b6ff; }
+.activity2-screen h1 { font-size: clamp(1.85rem, 4.4vw, 3.3rem); max-width: none; margin: .35rem 0 1.1rem; }
+.activity2-screen .small-note { color: var(--a2-muted); }
+.activity2-screen .activity2-actions { margin-top: 1.05rem; }
+.activity2-screen .button-secondary { background: #2d2241; color: #faecff; border: 1px solid var(--a2-outline); }
+.activity2-screen .button-secondary:hover { background: #483264; }
+.activity2-screen .study-check { background: #2a203d; border-color: var(--a2-outline); }
+
+#BRIDGE.activity2-screen::before {
+  background: linear-gradient(90deg, #0c071513 27%, #160b2190 67%, #130c1fdd), linear-gradient(0deg, #160e26dd 0%, transparent 55%);
+}
+#BRIDGE.activity2-screen .scene-art { object-position: 42% 44%; }
+#BRIDGE.activity2-screen .screen-content { align-self: end; margin-block: 0; padding-block: clamp(3rem, 19svh, 12rem) clamp(1rem, 5svh, 4rem); }
+#BRIDGE.activity2-screen .scene-panel { width: min(100%, 32rem); margin-inline: auto 0; text-align: left; }
+.activity2-opening-scene .button-main { display: block; margin: 1rem 0 0 auto; }
+
+.activity2-speech { display: flex; align-items: flex-start; gap: .65rem; max-width: min(100%, 43rem); margin: .55rem 0; min-width: 0; }
+.activity2-avatar {
+  display: grid; place-content: center; flex: 0 0 clamp(2rem, 4vw, 2.7rem); aspect-ratio: 1; border-radius: 50%;
+  border: 1px solid #c6a8e6; background: #483069 url('assets/maya-library-table.webp') 34% 27% / auto 390%;
+}
+.activity2-speech > div {
+  min-width: 0; padding: .6rem .82rem; background: linear-gradient(160deg,#36294a,#28203c);
+  border: 1px solid #ab88d357; border-radius: .32rem .93rem .93rem .93rem;
+}
+.activity2-speech strong { display: block; color: #eacfff; font-size: .8rem; }
+.activity2-speech p { margin: .18rem 0 0; line-height: 1.48; overflow-wrap: anywhere; }
+.activity2-player { flex-direction: row-reverse; margin-inline-start: auto; }
+.activity2-player .activity2-avatar { background: linear-gradient(150deg,#ad76e4,#4a286d); color: #fff; font-weight: 750; }
+.activity2-player > div { background: #5e398c; border-radius: .93rem .32rem .93rem .93rem; }
+.screen-a2-reveal .sample-answer { margin: 1rem 0; padding: clamp(.8rem, 3vw, 1.35rem); background: #f0e5f9; color: #2a1c3e; border-color: #d8b9eb; }
+.screen-a2-reveal .sample-answer .kicker { color: #654287; }
+.screen-a2-reveal .sample-answer h3 { margin: .1rem 0 .55rem; }
+.screen-a2-reveal .sample-answer p { margin: .55rem 0; }
+.screen-a2-reveal .sample-answer p:last-child { margin-bottom: 0; }
+.screen-a2-path .scene-panel { width: min(100%, 43rem); }
+.activity2-choice-list { display: grid; gap: .56rem; }
+.activity2-choice-list .activity2-choice {
+  display: grid; grid-template-columns: 2.5rem minmax(0,1fr); gap: .8rem; align-items: center;
+  min-height: 4rem; padding: .55rem .75rem; background: linear-gradient(140deg,#332547,#261c38); border-color: var(--a2-outline);
+}
+.activity2-choice-list .activity2-choice:hover { background: #4b3465; border-color: #c69af7; }
+.activity2-choice-list .activity2-choice span { padding: 0; }
+.activity2-choice .activity2-icon { display: grid; place-items: center; height: 2.5rem; font-size: 1.45rem; color: #e0bbff; background: #6547874d; border-radius: .66rem; }
+.activity2-choice strong, .activity2-choice small { display: block; }
+.activity2-choice small { color: var(--a2-muted); font-size: .84rem; font-weight: 520; margin-top: .15rem; }
+
+#A2_WORK.activity2-screen .scene-panel { max-width: 73rem; width: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.activity2-laptop { background: #191426; }
+.activity2-laptop .laptop-body { display: block; }
+.activity2-laptop .workspace-tabs { flex-direction: row; flex-wrap: wrap; gap: .45rem; padding: .65rem .8rem; border-bottom: 1px solid var(--stroke); }
+.activity2-laptop .workspace-tabs button { flex: 1 1 7.4rem; text-align: center; padding-inline: .45rem; background: #312643; }
+.activity2-laptop .workspace-tabs button[aria-selected="true"] { background: #65448a; border-color: #c79af2; }
+.activity2-laptop .laptop-screen { padding: .65rem; color: var(--ink); background: #181225; }
+.activity2-laptop .laptop-screen > section { padding: clamp(.9rem, 3vw, 1.5rem); min-width: 0; border: 1px solid var(--a2-outline); border-radius: .8rem; background: #272039; }
+.activity2-laptop .laptop-screen #panel-document { color: #2c2145; background: #eee5f7; }
+.activity2-laptop #panel-document .small-note { color: #514164; }
+.activity2-laptop .laptop-screen .kicker { color: #d6b1f9; }
+.activity2-laptop .laptop-screen .status-line { color: #efdcff; }
+.activity2-laptop .chat-history { background: #1e182f; }
+.activity2-laptop .chat-turn { color: #f8edff; background: #3b3050; }
+.activity2-laptop .chat-turn.user { background: #5f398c; }
+.activity2-laptop #panel-chat textarea, .activity2-conversation textarea {
+  color: #fbf0ff; background: #211932; border: 1px solid #a989cc; border-radius: .65rem;
+  min-height: 2.75rem; padding: .62rem .72rem; font-size: 1rem; resize: vertical;
+}
+.activity2-laptop #panel-chat textarea::placeholder, .activity2-conversation textarea::placeholder { color: #dbc6e8; }
+.activity2-laptop .chat-compose { gap: .55rem; }
+.activity2-laptop .laptop-footer > .button-secondary { margin-inline-end: auto; }
+.activity2-laptop .laptop-footer p { margin: 0; }
+.activity2-laptop .laptop-footer p:empty { display: none; }
+.activity2-split .laptop-screen { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.92fr); gap: .65rem; align-items: stretch; }
+
+.screen-a2-discuss .scene-panel { width: min(100%, 48rem); }
+.activity2-thread { display: grid; align-content: start; max-height: min(54dvh, 28rem); overflow: auto; scrollbar-color: #9e75c2 transparent; padding: .25rem .25rem .35rem; }
+.activity2-conversation .chat-compose { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .55rem; align-items: end; margin-top: .65rem; }
+.activity2-conversation .status-line { margin: .35rem 0 0; color: #f0d6ff; }
+.activity2-conversation .status-line:empty { display: none; }
+
+.activity2-reflection-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(12rem,.36fr); align-items: start; gap: .85rem; }
+.activity2-question-card, .activity2-reflection-progress { border: 1px solid var(--a2-outline); border-radius: .85rem; background: #28203a; padding: .75rem .85rem; }
+.activity2-reflection-progress { display: grid; gap: .4rem; }
+.activity2-reflection-progress progress { width: 100%; accent-color: #c18cf5; }
+.activity2-reflection-progress p { margin: 0; }
+.activity2-screen .reflection-field textarea { padding: .5rem .6rem; background: #1d162d; color: #fff1ff; border-color: #a989cb; }
+
+@media (max-width: 1059px) {
+  .story-side.activity2-side:has(> .maya-guide[hidden]) { display: block; }
+  .activity2-side .clock-card:has(+ .maya-guide[hidden]) { display: flex; align-items: center; gap: .45rem; }
+  .activity2-side .clock-card:has(+ .maya-guide[hidden]) .kicker { font-size: .72rem; }
+  .activity2-side .clock-card:has(+ .maya-guide[hidden]) .story-deadline { margin: 0 0 0 auto; text-align: right; }
+}
+@media (max-width: 760px) {
+  #BRIDGE.activity2-screen { min-height: calc(100svh - var(--hud-height) - 6rem); }
+  #BRIDGE.activity2-screen .screen-content { align-self: end; padding-block-start: clamp(10rem, 33svh, 20rem); }
+  #BRIDGE.activity2-screen .scene-art { object-position: 36% 38%; }
+  #BRIDGE.activity2-screen::before { background: linear-gradient(0deg,#130c1ff2 10%,#180f2790 47%,#140d2233 78%); }
+  .activity2-reflection-grid { grid-template-columns: 1fr; }
+  .activity2-reflection-progress { grid-row: 1; }
+}
+@media (max-width: 480px) {
+  .activity2-screen .screen-content { padding-inline: .6rem; }
+  .activity2-screen .scene-panel { padding: .85rem; }
+  #A2_WORK.activity2-screen .scene-panel { padding: .2rem; }
+  .activity2-screen .activity2-actions > * { flex: 1 1 100%; }
+  .activity2-laptop .workspace-tabs button { flex-basis: 42%; font-size: .85rem; }
+  .activity2-laptop .laptop-top { padding-inline: .6rem; font-size: .74rem; }
+  .activity2-laptop .laptop-top i { display: none; }
+  .activity2-laptop .laptop-footer { gap: .48rem; }
+  .activity2-laptop .laptop-footer > .button-secondary { order: 2; margin: 0; width: 100%; }
 }
