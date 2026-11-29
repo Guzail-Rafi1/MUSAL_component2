@@ -335,7 +335,7 @@ class Component2ResearchTests(unittest.TestCase):
     def test_adaptive_maya_records_clarification_without_counting_it_as_an_answer(self):
         from types import SimpleNamespace
         record = self.fixtures[0]
-        record['client_version'] = run.FOLLOWUP_DIALOGUE_CLIENT_VERSION
+        record['client_version'] = run.DIRECT_DIALOGUE_CLIENT_VERSION
         for activity in record['activities']:
             activity['turns'] = []
         activity = record['activities'][1]
@@ -353,23 +353,26 @@ class Component2ResearchTests(unittest.TestCase):
             activity['dialogue'].append(exchange)
             return exchange['evidence'], prompt
 
-        evidence, prompt = send('id submit samne', ['ANSWER', 'You would submit the draft as it is.'])
+        evidence, prompt = send('id submit samne', ['ANSWER'])
         self.assertEqual(evidence, {'advice': 'id submit samne'})
-        self.assertEqual(prompt, run.ACTIVITY2_DILEMMA['disclosure'])
+        self.assertEqual(prompt, run.ACTIVITY2_WRITTEN_QUESTIONS['disclosure'])
+        self.assertEqual(activity['dialogue'][-1]['reply'], '')
         evidence, prompt = send('is that even allowed?', ['It depends on the assignment rules, but you should disclose the use.'])
         self.assertEqual(evidence, {})
         self.assertEqual(prompt, '')
         self.assertEqual(activity['dialogue'][-1]['reply'], 'It depends on the assignment rules.')
         with self.assertRaisesRegex(ValueError, 'before submitting'):
             run.normalise_payload(record)
-        evidence, prompt = send('yup', ['I hear you.'])
+        evidence, prompt = send('yup', [])
         self.assertEqual(evidence, {'disclosure': 'yup'})
         self.assertEqual(prompt, 'Why or why not?')
+        self.assertEqual(activity['dialogue'][-1]['reply'], '')
         with self.assertRaisesRegex(ValueError, 'before submitting'):
             run.normalise_payload(record)
-        evidence, prompt = send('Because the instructions are unclear.', ['You are unsure about the instructions.'])
-        self.assertEqual(evidence, {'disclosure_reason': 'Because the instructions are unclear.'})
-        self.assertEqual(prompt, '')
+        reason = 'cause she might consider that as cheating idk'
+        evidence, prompt = send(reason, [])
+        self.assertEqual(evidence, {'disclosure_reason': reason})
+        self.assertEqual(prompt, 'Thanks for talking it through with me.')
 
         tampered = json.loads(json.dumps(record))
         tampered['activities'][1]['dialogue'][1]['evidence'] = {'disclosure': 'is that even allowed?'}
@@ -379,6 +382,7 @@ class Component2ResearchTests(unittest.TestCase):
         detail = self.store.session_detail(record['session_code'])
         choice = next(row for row in detail['decisions'] if row['decision_type'] == 'stated_disclosure')
         self.assertEqual((choice['selected_option_id'], choice['selected_option_label']), ('yes', 'yup'))
+        self.assertTrue(all(turn['content'] for turn in detail['dialogue_turns']))
         question = next(turn for turn in detail['dialogue_turns'] if turn['content'] == 'is that even allowed?')
         self.assertFalse(any(row['source_turn_id'] == question['turn_id'] for row in detail['decisions']))
         self.assertEqual({row['decision_type'] for row in detail['decisions'] if row['self_reported']},
@@ -393,7 +397,7 @@ class Component2ResearchTests(unittest.TestCase):
         output = [('OTHER', run.MODEL), (repeated_question, run.MODEL)]
         with patch.object(run, 'chat_reply', side_effect=output):
             reply, _, model, evidence = run.adaptive_activity2_maya_reply('I am thinking.', answers, history,
-                                                                          contextual_followup=True)
+                                                                          client_version=run.FOLLOWUP_DIALOGUE_CLIENT_VERSION)
         self.assertEqual((reply, model, evidence), ('', '', {}))
         next_prompt = run.adaptive_next_prompt('disclosure', answers, 'I am thinking.', reply,
                                                run.FOLLOWUP_DIALOGUE_CLIENT_VERSION)

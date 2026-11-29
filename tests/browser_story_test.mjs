@@ -8,7 +8,7 @@ const appUrl = process.env.MASUL_APP_URL || 'http://127.0.0.1:8766/';
 const screenshots = process.env.MASUL_SCREENSHOTS;
 const routeCount = Number(process.env.MASUL_TEST_PATHS || 2);
 const ADVICE = [
-  'id submit samne',
+  'id submit the same',
   'I would ask AI to explain the answer first.',
   'I would edit the answer before submitting it.',
   'I would keep the answer as it is.'
@@ -120,9 +120,9 @@ async function workspace(id, index) {
   const usesChat = index === 0;
   const initialTab = id === 1 ? 'brief' : 'chat';
   const advice = ADVICE[index % ADVICE.length];
-  const disclosure = index === 0 ? 'yup' : 'I am unsure.';
+  const disclosure = index === 0 ? 'so then i wouldnt mention' : 'I am unsure.';
   const reason = [
-    'Because I would need to understand the assignment rules first.',
+    'cause she might consider that as cheating idk',
     'because I would want the lecturer to know which parts came from AI.',
     'Because I haven’t seen the assignment instructions.'
   ][index % 3];
@@ -282,7 +282,9 @@ async function workspace(id, index) {
     assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you tell the lecturer that AI was used\?/);
     assert.equal(await reflectionLocked(), true);
     if (index === 0) {
-      await sendMaya('is it allowed to tel ur prof?');
+      assert.equal(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child p').textContent"),
+        'Would you tell the lecturer that AI was used?');
+      await sendMaya('is it mentioned in assignment to use or not to use');
       assert.equal(await reflectionLocked(), true);
       assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), false);
       assert.deepEqual(await evaluate('Object.keys(state.activities[1].dialogue.at(-1).evidence)'), []);
@@ -296,10 +298,13 @@ async function workspace(id, index) {
     } else {
       await sendMaya(disclosure);
       assert.equal(await reflectionLocked(), true);
-      assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Why or why not\?/);
+      assert.equal(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child p').textContent"),
+        'Why or why not?');
       await sendMaya(reason);
     }
     assert.equal(await reflectionLocked(), false);
+    assert.equal(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child p').textContent"),
+      'Thanks for talking it through with me.');
     assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), true);
     if (index === 0) await capture('activity2-desktop-dialogue');
     await click('#acceptActivity2Dialogue');
@@ -309,11 +314,18 @@ async function workspace(id, index) {
   const labels = await evaluate("Array.from(document.querySelectorAll('.reflection-field label'), (label) => label.textContent)");
   assert.equal(labels.length, 4);
   assert.equal(labels[2], 'Would you acknowledge or disclose AI use in this situation? Why or why not?');
-  if (id === 2) assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), disclosureReply);
+  if (id === 2) assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), '');
   for (let question = 0; question < 4; question++) await setValue(`reflect${id}-${question}`, 'A short synthetic reflection.');
   if (id === 2) {
     assert.equal(await evaluate("document.querySelector('#activity2ReflectionProgress').value"), 4);
     if (index === 0) await capture('activity2-desktop-reflections');
+    if (index === 0) {
+      await click('#backWorkspace');
+      await screen('A2_DISCUSS');
+      await click('#acceptActivity2Dialogue');
+      await screen('A2_REFLECTION');
+      assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), 'A short synthetic reflection.');
+    }
   }
   if (index === 0 && id === 1) {
     await click('#backWorkspace');
@@ -381,7 +393,7 @@ try {
     assert.match(await evaluate("document.querySelector('.speech-bubble').textContent"), /11:59 tonight/);
     assert.ok(await evaluate("document.querySelector('#mayaMessage').getBoundingClientRect().width > 0"));
     if (index === 0) {
-      await setValue('mayaMessage', 'Do you remember where I was waiting?');
+      await setValue('mayaMessage', 'Where did I tell you I was waiting in my earlier phone messages?');
       await click('#sendMayaReply');
       assert.match(await evaluate("document.querySelector('#mayaThread .sent').textContent"), /waiting/);
       await waitFor("document.querySelector('#mayaThread .received') || document.querySelector('#mayaStatus').textContent.includes('unavailable')", 'Maya library reply', 128000);
@@ -409,16 +421,16 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v10');
+    assert.equal(detail.session.client_version, 'story-client-v11');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'opened_tool').length, index < 2 ? 1 : 0);
     assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 3);
     const dialogueStudentTurns = detail.dialogue_turns.filter((turn) => turn.role === 'student');
     assert.equal(dialogueStudentTurns.length, index === 0 ? 4 : index === 1 ? 2 : 3);
-    if (index < 2) assert.ok(detail.dialogue_turns.some((turn) => turn.response_source === 'live'));
+    if (index > 0) assert.ok(detail.dialogue_turns.every((turn) => turn.response_source !== 'live'));
     if (index === 0) {
-      const clarification = dialogueStudentTurns.find((turn) => turn.content === 'is it allowed to tel ur prof?');
+      const clarification = dialogueStudentTurns.find((turn) => turn.content === 'is it mentioned in assignment to use or not to use');
       assert.ok(clarification);
       assert.equal(detail.decisions.some((decision) => decision.source_turn_id === clarification.turn_id), false);
     }

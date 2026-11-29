@@ -10,7 +10,7 @@ const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
 const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Privacy check', 'Finished'];
 const CLIENT_VERSION = 'story-client-v5';
-const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v10';
+const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v11';
 const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6};
 const ACTIVITY2_DIALOGUE_FIELDS = ['advice', 'disclosure', 'disclosure_reason'];
 const STORY_DUE_MINUTE = 23 * 60 + 59;
@@ -445,11 +445,6 @@ function setupActivity2Dialogue(root, signal) {
     const answers = activity2DialogueAnswers(activity);
     if (activity.dialoguePending || ACTIVITY2_DIALOGUE_FIELDS.some((field) => !answers[field])) return;
     activity.task_response = activity.task_response.trim() || activity.dialogue.find((exchange) => exchange.evidence.advice).answer;
-    if (!activity.reflections[2].trim()) {
-      const disclosure = activity.dialogue.findLast((exchange) => exchange.evidence.disclosure);
-      const reason = activity.dialogue.find((exchange) => exchange.evidence.disclosure_reason);
-      activity.reflections[2] = disclosure === reason ? disclosure.answer : [disclosure.answer, reason.answer].join(' ');
-    }
     mountScene('A2_REFLECTION');
   });
   renderActivity2Dialogue(activity, root);
