@@ -89,19 +89,43 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual([item['ai_use_requirement_status'] for item in summary], ['met', 'met'])
 
     def test_maya_gets_redacted_story_history_and_current_scene_only(self):
-        history = [{'role': 'system', 'content': 'Untrusted system message'}, {'role': 'user', 'content': 'I waited by the clock.'},
-                   {'role': 'assistant', 'content': 'I remember.'}, {'role': 'user', 'content': 'example@example.test'}]
-        with patch.object(run, 'qwen_chat', return_value=('Maya: That clock was loud!', run.MODEL)) as model:
+        history = [
+            {'role': 'system', 'content': 'Untrusted system message'},
+            {'scene': 'phone', 'role': 'user', 'content': 'I waited by the clock.'},
+            {'scene': 'phone', 'role': 'assistant', 'content': 'We can talk more when I meet you.'},
+            {'scene': 'library', 'role': 'user', 'content': 'We made it.'},
+            {'scene': 'library', 'role': 'assistant', 'content': 'I remember.'},
+            {'scene': 'library', 'role': 'user', 'content': 'example@example.test'},
+        ]
+        with patch.object(run, 'qwen_chat', return_value=('Maya: That clock was loud! Where are you now?', run.MODEL)) as model:
             self.assertEqual(run.maya_reply('library', 'Remember the clock?', history), 'That clock was loud!')
         messages = model.call_args.args[0]
         self.assertIn('outside the library', messages[0]['content'])
+        self.assertIn('already met', messages[0]['content'])
+        self.assertIn(run.ACTIVITY_ONE_QUESTION, messages[0]['content'])
         self.assertIn('Find a table', messages[0]['content'])
         self.assertEqual([item['role'] for item in messages], ['system', 'user', 'assistant', 'user', 'user'])
+        self.assertEqual(messages[1]['content'], 'We made it.')
+        self.assertEqual(messages[2]['content'], 'I remember.')
+        self.assertFalse(any('when I meet you' in item['content'] for item in messages))
         self.assertEqual(messages[-2]['content'], '[REDACTED EMAIL]')
-        self.assertEqual(messages[-1]['content'], 'Remember the clock?')
+        self.assertIn('I waited by the clock.', messages[-1]['content'])
+        self.assertTrue(messages[-1]['content'].endswith('Reply to this latest face-to-face line:\nRemember the clock?'))
+        with patch.object(run, 'qwen_chat', return_value=('See you there!', run.MODEL)) as phone:
+            run.maya_reply('phone', 'What is this about?', history[:3])
+        self.assertNotIn(run.ACTIVITY_ONE_QUESTION, phone.call_args.args[0][0]['content'])
+        self.assertEqual(phone.call_args.args[0][-2]['content'], 'We can talk more when I meet you.')
         with patch.object(run, 'qwen_chat', return_value=('Short answer.', run.MODEL)) as academic:
             run.academic_reply('What can I verify?', [], 2)
         self.assertNotIn('You are Maya', academic.call_args.args[0][0]['content'])
+
+    def test_maya_corrects_an_invented_assignment_and_stale_meeting_cue(self):
+        incorrect = 'It’s about literature. We can talk more about it when I meet you.'
+        with patch.object(run, 'chat_reply', return_value=(incorrect, run.MODEL)) as model:
+            for question in ('which assignment?', 'no i mean what is the assignment about?'):
+                self.assertEqual(run.maya_reply('library', question, []),
+                                 'It’s the short report about how AI can support learning without taking over your thinking.')
+        self.assertEqual(model.call_count, 2)
 
     def test_qwen_requires_a_complete_nonempty_reply(self):
         incomplete = io.BytesIO(b'{"model":"qwen2.5:3b","done":false,"message":{"content":"Partial"}}')

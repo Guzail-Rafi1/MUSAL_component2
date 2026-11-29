@@ -284,7 +284,7 @@ async function replyToMaya(root, scene, signal) {
   try {
     const response = await fetch('/api/maya', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
-      body: JSON.stringify({scene, message, history: state.maya.slice(-16).map(({role, content}) => ({role, content}))})
+      body: JSON.stringify({scene, message, history: state.maya.slice(-16)})
     });
     const result = await response.json();
     if (signal.aborted) return;
