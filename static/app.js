@@ -42,6 +42,8 @@ const button = (label, id, kind = 'button-main') => `<button type="button" class
 const rules = () => `<ul class="study-rules">${STUDY_RULES.map((rule) => `<li>${html(rule)}</li>`).join('')}</ul>`;
 const avatar = () => '<span class="maya-avatar" aria-hidden="true">M</span>';
 const check = (id, label, checked = false) => `<label class="study-check"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''}><span>${html(label)}</span></label>`;
+const publicPreview = () => state.status.external_demo_chat && !state.status.demo_access;
+const consentCopy = 'I have read the participant information, understand participation is voluntary and non-assessed, and consent to the Component 2 activities and submission of the de-identified interaction records.';
 const eligibilityLabel = () => state.status.synthetic_only
   ? 'I confirm I am 18 or older and a higher-education student, or I am testing the demo using fictional data only.'
   : 'I confirm I am 18 or older and a higher-education student.';
@@ -108,12 +110,13 @@ function mayaChatMarkup(scene) {
   const introduction = scene === 'phone' ? '<p class="message-bubble received">Hey! Meet me outside the library when you get to university. I need to tell you something.</p>' : '';
   return `<div class="maya-chat">
     <div id="mayaThread" class="message-thread" role="log" aria-label="Fictional conversation with Maya">${introduction}${state.maya.filter((message) => message.scene === scene).map(mayaBubble).join('')}</div>
-    <form id="mayaForm" class="maya-compose">
+    <form id="mayaForm" class="maya-compose" data-preview-hidden>
       <label class="sr-only" for="mayaMessage">Message to Maya</label>
       <textarea id="mayaMessage" rows="1" maxlength="700" placeholder="Message Maya…"></textarea>
       <button id="sendMayaReply" type="submit" class="button-main">Send</button>
     </form>
-    <p class="maya-note">Keep this chat fictional. Please leave out personal details.</p>
+    <p class="maya-note" data-preview-hidden>Keep this chat fictional. Please leave out personal details.</p>
+    <p class="maya-note" data-preview-only hidden>Live chat with Maya is available through the private demo link.</p>
     <p id="mayaStatus" class="maya-status" role="status"></p>
   </div>`;
 }
@@ -138,10 +141,11 @@ function renderBody(scene) {
         <div class="action-row">${button('Start the day', 'openConsent')}${button('Participant information', 'openStudyInfo', 'button-secondary')}</div>`;
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
-        <p class="small-note" data-external-demo-notice ${state.status.external_demo_chat ? '' : 'hidden'}>In this private demo, chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
+        <p class="small-note" data-external-demo-notice hidden>In this private demo, chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
+        <p class="small-note" data-preview-only hidden>Your responses stay in this browser session. Live chat and submissions are available through the private demo link.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
         ${check('eligibility', eligibilityLabel())}
-        ${check('consent', 'I have read the participant information, understand participation is voluntary and non-assessed, and consent to the Component 2 activities and submission of the de-identified interaction records.')}
+        ${check('consent', consentCopy)}
         <div class="action-row">${button('Enter the story', 'startStory')}${button('Back', 'backHome', 'button-secondary')}</div>`;
     case 'alarm':
     case 'phone':
@@ -160,14 +164,15 @@ function renderBody(scene) {
     case 'reflection':
       return reflectionMarkup(scene.activity);
     case 'review':
-      return `<p>Both activities and their reflections are ready for your final privacy review.</p>
-        ${SHARED_CHECKS.map((label, index) => check(`finalCheck${index}`, label)).join('')}
+      return `<div data-preview-hidden><p>Both activities and their reflections are ready for your final privacy review.</p>
+        ${SHARED_CHECKS.map((label, index) => check(`finalCheck${index}`, label)).join('')}</div>
+        <p data-preview-only hidden>You’ve completed both activities. Your responses stay in this browser session.</p>
         <div class="action-row">${button('Submit my responses', 'submitRecord')}${button('Back', 'backReflection', 'button-secondary')}</div>
         <p id="submitStatus" class="status-line" role="status"></p>`;
     case 'complete':
       return `<p class="lead">Thank you for taking part.</p><p>${html(state.receipt)}</p>${button('Close study', 'closeStudy')}`;
     case 'left':
-      return `<p class="lead">${state.submitted ? 'Your submission is complete.' : 'Your draft was discarded. Nothing was submitted.'}</p>${button('Return to start', 'restartStory')}`;
+      return `<p class="lead">${state.submitted ? 'Your submission is complete.' : state.receipt ? 'Your preview is complete.' : 'Your draft was discarded. Nothing was submitted.'}</p>${button('Return to start', 'restartStory')}`;
     default:
       return `${scene.copy ? `<p class="lead">${html(scene.copy)}</p>` : ''}${choices(scene)}`;
   }
@@ -205,6 +210,7 @@ function mountScene(id, {focus = true} = {}) {
       ${renderBody(scene)}
     </div></div>`;
   story.replaceChildren(root);
+  updateDemoView(root);
   $('#chapterLabel').textContent = PROGRESS[scene.step];
   $('#chapterProgress').value = scene.step;
   reflectStoryClock(storyMinutes(scene.time), scene.step >= 3 && scene.step < 10);
@@ -313,7 +319,12 @@ function closeGuide(restoreFocus = false) {
 
 function openGuide(cue, focus) {
   const guide = $('#mayaGuide');
-  $('#mayaGuideText').textContent = MAYA_GUIDE[cue];
+  const previewTip = publicPreview() && {
+    PHONE: 'Tap Get ready to leave.',
+    C00: 'Tap Find a table to head inside.',
+    END_CARD: 'Tap Finish preview when you’re ready.'
+  }[cue];
+  $('#mayaGuideText').textContent = previewTip || MAYA_GUIDE[cue];
   guide.hidden = false;
   $('#mayaHelp').setAttribute('aria-expanded', 'true');
   if (focus) $('#dismissGuide').focus();
@@ -344,9 +355,10 @@ function workspaceMarkup(id) {
           <p class="small-note">Draft saved in this browser session.</p>
         </section>
         <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <h2>AI assistant</h2><p class="small-note">${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'Your chat here is separate from Activity 1.'} Use your own wording and avoid identifying details.${state.status.approved_storage_enabled ? '' : ' Chat is optional in this demo.'}</p>
-          <div class="chat-history" id="chatHistory${id}" role="log" aria-label="Activity ${id} AI conversation"></div>
-          <form class="chat-compose" id="chatForm${id}">
+          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'Your chat here is separate from Activity 1.'} Use your own wording and avoid identifying details.${state.status.approved_storage_enabled ? '' : ' Chat is optional in this demo.'}</p>
+          <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link. Use the Document tab to continue the preview.</p>
+          <div class="chat-history" id="chatHistory${id}" role="log" aria-label="Activity ${id} AI conversation" data-preview-hidden></div>
+          <form class="chat-compose" id="chatForm${id}" data-preview-hidden>
             <label class="sr-only" for="prompt${id}">Message to the AI assistant</label>
             <textarea id="prompt${id}" rows="2" maxlength="4500" placeholder="Write a message…"></textarea>
             <button type="submit" class="button-main" id="send${id}">Send</button>
@@ -573,6 +585,10 @@ function approvedResearchPayload() {
 
 async function submitRecord(root) {
   if (state.submitting || state.submitted) return;
+  if (publicPreview()) {
+    state.receipt = 'Your responses stayed in this browser session.';
+    return mountScene('COMPLETE');
+  }
   if (SHARED_CHECKS.some((_, index) => !$('#finalCheck' + index, root).checked)) {
     return announce('Complete the three privacy confirmations to submit.');
   }
@@ -619,20 +635,53 @@ document.addEventListener('keydown', (event) => {
 });
 $('#exitBtn').addEventListener('click', () => {
   if (state.submitting) return announce('Wait for the submission confirmation.');
-  if (state.submitted) return leaveStudy();
+  if (current === 'COMPLETE') return leaveStudy();
   $('#leaveDialog').showModal();
 });
 $('#confirmLeave').addEventListener('click', () => {
   $('#leaveDialog').close();
   leaveStudy();
 });
+function updateDemoView(root) {
+  const preview = publicPreview();
+  root.querySelectorAll('[data-preview-only]').forEach((element) => { element.hidden = !preview; });
+  root.querySelectorAll('[data-preview-hidden]').forEach((element) => { element.hidden = Boolean(preview); });
+  root.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = !state.status.demo_access; });
+  const finish = $('#submitRecord', root);
+  if (finish) finish.textContent = preview ? 'Finish preview' : 'Submit my responses';
+  const eligibilityCopy = $('#eligibility + span', root);
+  if (eligibilityCopy) eligibilityCopy.textContent = eligibilityLabel();
+  const consentLabel = $('#consent + span', root);
+  if (consentLabel) consentLabel.textContent = preview
+    ? 'I understand that this preview is voluntary and non-assessed, and I will use fictional content only.'
+    : consentCopy;
+}
+
+async function refreshStatus() {
+  const inviteFragment = location.hash.startsWith('#demo=') ? location.hash.slice(6) : null;
+  let accessGranted = false;
+  if (inviteFragment !== null) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    try {
+      const invite = decodeURIComponent(inviteFragment);
+      const access = await fetch('/api/demo/access', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({invite})
+      });
+      accessGranted = access.ok;
+    } catch { /* The public preview is still available. */ }
+  }
+  try {
+    const response = await fetch('/api/status');
+    if (response.ok) state.status = await response.json();
+    $('#connectionStatus').textContent = publicPreview() ? 'Preview' : state.status.demo ? 'Demo' : 'Component 2';
+    $('#footerMode').textContent = publicPreview() ? 'MASUL · Public preview' : state.status.demo ? 'MASUL · Synthetic demo' : 'MASUL · Component 2';
+    updateDemoView(document);
+    if (!$('#mayaGuide').hidden) openGuide(current, false);
+  } catch { /* The story still opens when the status endpoint is unreachable. */ }
+  if (inviteFragment !== null && (!accessGranted || !state.status.demo_access)) announce('This private demo link could not be opened.');
+}
+
 $('#studyRules').innerHTML = rules();
 mountScene('P00', {focus: false});
-fetch('/api/status').then((response) => response.ok ? response.json() : null).then((status) => {
-  if (status) state.status = status;
-  $('#connectionStatus').textContent = state.status.demo ? 'Demo' : 'Component 2';
-  $('#footerMode').textContent = state.status.demo ? 'MASUL · Synthetic demo' : 'MASUL · Component 2';
-  document.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = !state.status.external_demo_chat; });
-  const eligibilityCopy = $('#eligibility + span');
-  if (eligibilityCopy) eligibilityCopy.textContent = eligibilityLabel();
-}).catch(() => { /* The demo label stays visible when the status endpoint is unreachable. */ });
+window.addEventListener('hashchange', refreshStatus);
+refreshStatus();

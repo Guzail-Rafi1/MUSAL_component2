@@ -31,7 +31,7 @@ The fixture includes a two-activity multi-prompt session, a clearly scripted ses
 
 Both chats use the configured local Ollama endpoint (`http://127.0.0.1:11434`) and model (`qwen2.5:3b`) by default. Start Ollama and install that model, or set `MASUL_OLLAMA_MODEL` to another local Qwen model. If generation fails, the participant sees a retry message and the attempt creates no exchange. Submitted AI turns are verified against signed live replies. Exchange proofs are discarded before storage and export. Earlier synthetic fixtures remain identifiable in the Researcher dashboard.
 
-For a password-protected synthetic demo on Render, both chats can use OpenAI. Follow the [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-private-synthetic-demo). Approved research mode requires local Qwen.
+For a synthetic demo on Render, a private link enables both OpenAI chats and submissions. The regular site link opens the story preview immediately. Follow the [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-private-synthetic-demo). Approved research mode requires local Qwen.
 
 Research summary generation is disabled by default pending approval. Once the PI has approved local Qwen processing, enable it before starting the server:
 

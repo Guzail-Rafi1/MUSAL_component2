@@ -1,5 +1,4 @@
 """End-to-end tests for the normalized Component 2 research system."""
-import base64
 import io
 import json
 import sqlite3
@@ -137,9 +136,8 @@ class Component2ResearchTests(unittest.TestCase):
             self.assertEqual(results[0][0], 503)
             self.assertEqual(set(results[0][1]), {'error'})
 
-    def test_openai_demo_requires_password_and_preserves_academic_provenance(self):
+    def test_openai_preview_opens_publicly_and_invite_preserves_academic_provenance(self):
         password = 'a-demo-password-for-testing'
-        credential = 'Basic ' + base64.b64encode(f'demo:{password}'.encode()).decode()
         posted = []
 
         def fake_openai(request, timeout):
@@ -155,41 +153,57 @@ class Component2ResearchTests(unittest.TestCase):
             }).encode())
 
         with (patch.multiple(run, CHAT_PROVIDER='openai', OPENAI_API_KEY='unit-test-token',
-                             DEMO_PASSWORD=password, APPROVED=False, ADMIN_KEY=''),
+                             DEMO_PASSWORD=password, APPROVED=False, ADMIN_KEY='', STORE=self.store,
+                             ANALYSIS_ENABLED=False, GOOGLE_SHEETS_ENABLED=False),
+              patch.object(run, 'save_demo_excel_snapshot'),
               patch.object(run.urllib.request, 'urlopen', side_effect=fake_openai),
               ThreadingHTTPServer(('127.0.0.1', 0), run.Handler) as server):
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
 
-            def request(method, path, *, authorised=False, data=None, content_type='application/json'):
+            def request(method, path, *, cookie=None, data=None, content_type='application/json'):
                 headers = {'Content-Type': content_type}
-                if authorised:
-                    headers['Authorization'] = credential
+                if cookie:
+                    headers['Cookie'] = cookie
                 conn = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
                 try:
                     conn.request(method, path, body=json.dumps(data) if data is not None else None, headers=headers)
                     result = conn.getresponse()
                     raw = result.read()
-                    return result.status, raw
+                    return result.status, raw, result.headers
                 finally:
                     conn.close()
 
             try:
-                self.assertEqual(request('GET', '/')[0], 401)
-                self.assertEqual(request('HEAD', '/app.js')[0], 401)
-                self.assertEqual(request('GET', '/', authorised=True)[0], 200)
-                self.assertEqual(request('GET', '/api/research/overview', authorised=True)[0], 403)
-                status, data = request('GET', '/api/status')
+                status, _, headers = request('GET', '/')
+                self.assertEqual(status, 200)
+                self.assertIsNone(headers.get('WWW-Authenticate'))
+                self.assertEqual(request('HEAD', '/app.js')[0], 200)
+                status, data, _ = request('GET', '/api/status')
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(data)['model_connection'], 'configured')
+                self.assertIs(json.loads(data)['demo_access'], False)
+                self.assertEqual(request('POST', '/api/maya')[0], 403)
+                self.assertEqual(request('POST', '/api/ai')[0], 403)
+                self.assertEqual(request('POST', '/api/submit')[0], 403)
+                self.assertEqual(request('POST', '/api/demo/access', data={'invite': 'invalid'})[0], 403)
+                status, _, headers = request('POST', '/api/demo/access', data={'invite': password})
+                self.assertEqual(status, 200)
+                cookie_header = headers.get('Set-Cookie')
+                self.assertIn('HttpOnly; Secure; SameSite=Strict', cookie_header)
+                self.assertNotIn(password, cookie_header)
+                demo_cookie = cookie_header.split(';', 1)[0]
+                self.assertEqual(request('POST', '/api/maya', cookie=demo_cookie + '0')[0], 403)
+                with patch.object(run.time, 'time', return_value=run.time.time() + run.DEMO_ACCESS_SECONDS + 1):
+                    self.assertEqual(request('POST', '/api/maya', cookie=demo_cookie)[0], 403)
+                self.assertEqual(request('GET', '/api/research/overview', cookie=demo_cookie)[0], 403)
+                self.assertIs(json.loads(request('GET', '/api/status', cookie=demo_cookie)[1])['demo_access'], True)
                 phone = {'scene': 'phone', 'message': 'All good?', 'history': [
                     {'role': 'user', 'content': 'test@example.test sk-proj-fictitious-unusable-test-token'}
                 ]}
-                self.assertEqual(request('POST', '/api/maya')[0], 401)
-                self.assertEqual(request('POST', '/api/ai')[0], 401)
-                self.assertEqual(request('POST', '/api/maya', authorised=True, content_type='text/plain')[0], 415)
+                self.assertEqual(request('POST', '/api/maya', cookie=demo_cookie, content_type='text/plain')[0], 415)
                 self.assertEqual(posted, [])
-                status, data = request('POST', '/api/maya', authorised=True, data=phone)
+                status, data, _ = request('POST', '/api/maya', cookie=demo_cookie, data=phone)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(data)['text'], 'A fictional reply.')
                 self.assertIn('You are Maya', posted[0]['messages'][0]['content'])
@@ -200,7 +214,7 @@ class Component2ResearchTests(unittest.TestCase):
                 for activity in record['activities']:
                     conversation = activity['conversation_id']
                     prompt_id = f'{conversation}-T1'
-                    status, data = request('POST', '/api/ai', authorised=True, data={
+                    status, data, _ = request('POST', '/api/ai', cookie=demo_cookie, data={
                         'activity_id': activity['id'], 'prompt': 'A fictional question', 'history': [],
                         'session_code': record['session_code'], 'conversation_id': conversation, 'turn_id': prompt_id,
                         'document_context': 'Fictional report draft',
@@ -217,7 +231,7 @@ class Component2ResearchTests(unittest.TestCase):
                         {'role': 'assistant', 'turn_id': f'{conversation}-T2', 'content': answer['text'], 'model': answer['model'],
                          'follow_up_to_turn_id': prompt_id, 'exchange_proof': answer['exchange_proof']},
                     ]
-                self.store.submit(run.normalise_payload(record), analysis_enabled=False)
+                self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data=record)[0], 200)
                 detail = self.store.session_detail(record['session_code'])
                 self.assertEqual([row['ai_tool'] for row in detail['activities']], ['OpenAI API'] * 2)
                 self.assertEqual([row['ai_response_source'] for row in detail['summaries']], ['real_openai'] * 2)

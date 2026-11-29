@@ -57,10 +57,12 @@ Open your existing **MUSAL_component2** service, then choose **Environment → A
 |---|---|
 | `MASUL_CHAT_PROVIDER` | `openai` |
 | `OPENAI_API_KEY` | A fresh API key created in your OpenAI project |
-| `MASUL_DEMO_PASSWORD` | A separate, randomly generated password of at least 16 characters. Use Render’s **Generate** button. |
+| `MASUL_DEMO_PASSWORD` | A separate, randomly generated invite code of at least 16 characters. Use Render’s **Generate** button or keep your existing value. |
 | `MASUL_APPROVED` | `0` |
 
-Open the deployed site over HTTPS after the deploy finishes. At the browser login prompt, use username `demo` and your `MASUL_DEMO_PASSWORD`. The Researcher dashboard still uses its own `MASUL_ADMIN_KEY`. Try a fictional message to Maya and a fictional prompt in each activity.
+The regular HTTPS site link opens the public story preview. For live chat and demo submissions, append `#demo=YOUR_DEMO_CODE` to the homepage URL. Replace `YOUR_DEMO_CODE` with the value of `MASUL_DEMO_PASSWORD`. Keep the full link private. The browser removes the code from the address bar after opening the link and grants access for 24 hours. Open the original private link again when access expires.
+
+Try a fictional message to Maya and a fictional prompt in each activity. Use `MASUL_ADMIN_KEY` separately to open the Researcher dashboard.
 
 The demo uses `gpt-4.1-mini` for both chats. OpenAI receives the fictional conversation and any Activity 1 draft context shared with the assistant. Use this configuration for synthetic testing only. The API key belongs in Render’s server environment. Keep it out of Git, browser code and shared messages. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
 

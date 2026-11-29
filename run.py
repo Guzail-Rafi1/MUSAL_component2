@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import hmac
 import json
 import os
 import re
 import secrets
 import threading
+import time
 import urllib.request
 from datetime import datetime, timezone
+from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -39,6 +40,8 @@ CHAT_PROVIDER = os.environ.get('MASUL_CHAT_PROVIDER', 'ollama').strip().lower()
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '').strip()
 OPENAI_MODEL = 'gpt-4.1-mini'
 DEMO_PASSWORD = os.environ.get('MASUL_DEMO_PASSWORD', '')
+DEMO_COOKIE = 'masul_demo_access'
+DEMO_ACCESS_SECONDS = 24 * 60 * 60
 ANALYSIS_ENABLED = os.environ.get('MASUL_ANALYSIS_ENABLED', '') == '1'
 GOOGLE_SHEETS_ID = os.environ.get('MASUL_GOOGLE_SHEETS_ID', '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du').strip()
 GOOGLE_SHEETS_WEBHOOK_URL = os.environ.get('MASUL_GOOGLE_SHEETS_WEBHOOK_URL', '').strip()
@@ -317,7 +320,7 @@ def qwen_chat(messages, tokens, temperature):
 
 def openai_chat(messages, tokens, temperature):
     if APPROVED or CHAT_PROVIDER != 'openai' or not OPENAI_API_KEY or len(DEMO_PASSWORD) < 16:
-        raise ValueError('OpenAI requires a password-protected synthetic demo.')
+        raise ValueError('OpenAI requires a private synthetic demo.')
     payload = {'model': OPENAI_MODEL, 'messages': messages, 'max_completion_tokens': tokens,
                'temperature': temperature, 'store': False}
     request = urllib.request.Request(
@@ -412,6 +415,23 @@ def authorised(headers):
     return hmac.compare_digest(headers.get('X-MASUL-Admin', ''), ADMIN_KEY)
 
 
+def sign_demo_access(expires):
+    return hmac.digest(DEMO_PASSWORD.encode(), f'masul:demo-access:{expires}'.encode(), 'sha256').hex()
+
+
+def has_demo_access(headers):
+    if CHAT_PROVIDER != 'openai' or len(DEMO_PASSWORD) < 16:
+        return False
+    try:
+        cookie = SimpleCookie(headers.get('Cookie', '')).get(DEMO_COOKIE)
+    except CookieError:
+        return False
+    if not cookie or not re.fullmatch(r'[0-9]{10}\.[a-f0-9]{64}', cookie.value):
+        return False
+    expires, signature = cookie.value.split('.')
+    return int(expires) > time.time() and hmac.compare_digest(signature, sign_demo_access(expires))
+
+
 def save_demo_excel_snapshot():
     """Keep a researcher-facing workbook; demo records are synthetic only."""
     if APPROVED:
@@ -441,33 +461,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'")
         super().end_headers()
 
-    def send_json(self, status, value):
+    def send_json(self, status, value, *, cookie=None):
         data = json.dumps(value, ensure_ascii=False).encode('utf-8')
         try:
             self.send_response(status)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(data)))
+            if cookie:
+                self.send_header('Set-Cookie', cookie)
             self.end_headers()
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             # Moving to another screen can cancel a pending Maya or status request.
             return
-
-    def demo_access_allowed(self):
-        if CHAT_PROVIDER != 'openai':
-            return True
-        expected = b'Basic ' + base64.b64encode(f'demo:{DEMO_PASSWORD}'.encode())
-        if DEMO_PASSWORD and hmac.compare_digest(self.headers.get('Authorization', '').encode(), expected):
-            return True
-        self.send_response(401)
-        self.send_header('WWW-Authenticate', 'Basic realm="MASUL private demo", charset="UTF-8"')
-        self.send_header('Content-Length', '0')
-        self.end_headers()
-        return False
-
-    def do_HEAD(self):
-        if self.demo_access_allowed():
-            return super().do_HEAD()
 
     def read_json(self):
         length = int(self.headers.get('Content-Length', 0))
@@ -483,10 +489,9 @@ class Handler(SimpleHTTPRequestHandler):
                                         'model': OPENAI_MODEL if CHAT_PROVIDER == 'openai' else MODEL,
                                         'model_server_online': connection == 'ready', 'model_connection': connection,
                                         'external_demo_chat': CHAT_PROVIDER == 'openai',
+                                        'demo_access': has_demo_access(self.headers),
                                         'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': APPROVED,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
-        if not self.demo_access_allowed():
-            return
         if parsed.path.startswith('/api/research/'):
             if not authorised(self.headers):
                 return self.send_json(403, {'error': 'Researcher authorisation required.'})
@@ -506,16 +511,25 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         route = urlsplit(self.path).path
         if CHAT_PROVIDER == 'openai':
-            if not self.demo_access_allowed():
-                return
             if self.headers.get_content_type() != 'application/json':
                 return self.send_json(415, {'error': 'An application/json request is required.'})
+            if route in ('/api/maya', '/api/ai', '/api/submit') and not has_demo_access(self.headers):
+                return self.send_json(403, {'error': 'Open your private demo link for live chat and submission.'})
         try:
             body = self.read_json()
         except Exception:
             return self.send_json(400, {'error': 'Invalid request.'})
         if not isinstance(body, dict):
             return self.send_json(400, {'error': 'Invalid request.'})
+        if route == '/api/demo/access' and CHAT_PROVIDER == 'openai':
+            invite = body.get('invite')
+            if (len(DEMO_PASSWORD) < 16 or not isinstance(invite, str)
+                    or not hmac.compare_digest(invite.encode(errors='surrogatepass'), DEMO_PASSWORD.encode())):
+                return self.send_json(403, {'error': 'This demo link is invalid.'})
+            expires = int(time.time()) + DEMO_ACCESS_SECONDS
+            cookie = (f'{DEMO_COOKIE}={expires}.{sign_demo_access(expires)}; Path=/api; '
+                      f'Max-Age={DEMO_ACCESS_SECONDS}; HttpOnly; Secure; SameSite=Strict')
+            return self.send_json(200, {'ok': True}, cookie=cookie)
         if route == '/api/maya':
             scene = body.get('scene')
             message = clean_text(body.get('message'), 700).strip()
