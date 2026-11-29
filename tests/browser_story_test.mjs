@@ -135,6 +135,29 @@ async function workspace(id, index) {
   };
   await screen(`A${id}_WORK`);
   assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), initialTab);
+  if (id === 1) {
+    assert.equal(await evaluate("document.querySelector('#activity1Guide').open"), true);
+    assert.equal(await evaluate("document.querySelector('#activity1GuideTitle').textContent"), 'Hey! Need help getting started?');
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#activity1Guide dt'), (label) => label.textContent)"),
+      ['Your assignment:', 'AI Chat:', 'Document:', 'Resources:']);
+    assert.match(await evaluate("document.querySelector('#activity1Guide').textContent"), /don't ask it to write the entire final report/);
+    assert.match(await evaluate("document.querySelector('#activity1Guide').textContent"), /Answer all four/);
+    assert.ok(await evaluate(`(() => {
+      const button = document.querySelector('#activity1Guide button');
+      const {x, y, width, height} = button.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) === button;
+    })()`), 'The guide can be dismissed without scrolling its text');
+    if (index < 2) await capture(index === 0 ? 'activity1-desktop-guide' : 'activity1-mobile-guide');
+    await click('#activity1Guide button');
+    assert.equal(await evaluate("document.querySelector('#activity1Guide').open"), false);
+    await evaluate("document.querySelector('#activity1GuideButton').focus()");
+    await click('#activity1GuideButton');
+    assert.equal(await evaluate("document.querySelector('#activity1Guide').open"), true);
+    await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    await command('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    await waitFor("!document.querySelector('#activity1Guide').open", 'Activity 1 guide dismissal');
+    assert.equal(await evaluate('document.activeElement.id'), 'activity1GuideButton');
+  }
   if (id === 2) {
     assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
     assert.equal(await evaluate('state.activities[1].decisions.length'), 0, 'Showing the chat by default is not a recorded action');
@@ -144,7 +167,7 @@ async function workspace(id, index) {
     assert.equal(await evaluate("document.querySelectorAll('#activity2AssistantHelp li').length"), 4);
     if (index < 2) await capture(index === 0 ? 'activity2-help' : 'activity2-mobile-help');
     await click('#activity2AssistantHelp button[value="chat"]');
-    await waitFor("!document.querySelector('#activity2AssistantHelp').open", 'first-open helper dismissed');
+    await waitFor("!document.querySelector('#activity2AssistantHelp').open && document.querySelector('#mayaHelp').getAttribute('aria-expanded') === 'false'", 'first-open helper dismissed');
     if (index === 0) {
       assert.ok(await evaluate("document.querySelector('#panel-chat').getBoundingClientRect().right < document.querySelector('#panel-brief').getBoundingClientRect().left"));
       await click('#mayaHelp');
@@ -161,8 +184,7 @@ async function workspace(id, index) {
   }
   assert.equal(await evaluate("document.querySelectorAll('[role=tab]').length"), 4);
   assert.equal(await evaluate("document.querySelector('#splitTools')"), null);
-  assert.equal(await evaluate("document.querySelector('#mayaGuide').hidden"), id === 2);
-  if (id === 1) await click('#dismissGuide');
+  assert.equal(await evaluate("document.querySelector('#mayaGuide').hidden"), true);
   await click('#tab-resources');
   assert.match(await evaluate("document.querySelector('#panel-resources').textContent"), /Participant instructions/);
   if (id === 1) {
@@ -238,6 +260,7 @@ async function workspace(id, index) {
     await click('#acceptActivity2Dialogue');
   }
   await screen(`A${id}_REFLECTION`);
+  assert.equal(await evaluate("document.querySelector('#activity1GuideButton').hidden"), true);
   const labels = await evaluate("Array.from(document.querySelectorAll('.reflection-field label'), (label) => label.textContent)");
   assert.equal(labels.length, 4);
   assert.equal(labels[2], 'Would you acknowledge or disclose AI use in this situation? Why or why not?');
@@ -250,6 +273,7 @@ async function workspace(id, index) {
   if (index === 0 && id === 1) {
     await click('#backWorkspace');
     await screen('A1_WORK');
+    assert.equal(await evaluate("document.querySelector('#activity1Guide').open"), false);
     await click('#acceptAnswer1');
     assert.equal(await evaluate("document.querySelector('#reflect1-0').value"), 'A short synthetic reflection.');
   }

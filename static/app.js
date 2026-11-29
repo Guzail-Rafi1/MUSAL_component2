@@ -227,11 +227,14 @@ function mountScene(id, {focus = true} = {}) {
     </div></div>`;
   story.replaceChildren(root);
   $('.story-side').classList.toggle('activity2-side', Boolean(activity2Step));
-  const taskHelp = activity2Step === 2;
+  const assignmentGuide = id === 'A1_WORK';
+  $('#activity1GuideButton').hidden = !assignmentGuide;
+  if (!assignmentGuide && $('#activity1Guide').open) $('#activity1Guide').close();
+  const taskHelp = assignmentGuide ? 'activity1Guide' : activity2Step === 2 ? 'activity2AssistantHelp' : '';
   const helpButton = $('#mayaHelp');
-  const helpLabel = taskHelp ? 'Activity 2 assistant help' : 'Story guide';
+  const helpLabel = assignmentGuide ? 'Activity 1 AI Guide' : taskHelp ? 'Activity 2 assistant help' : 'Story guide';
   helpButton.setAttribute('aria-label', helpLabel);
-  helpButton.setAttribute('aria-controls', taskHelp ? 'activity2AssistantHelp' : 'mayaGuide');
+  helpButton.setAttribute('aria-controls', taskHelp || 'mayaGuide');
   if (taskHelp) helpButton.setAttribute('aria-haspopup', 'dialog');
   else helpButton.removeAttribute('aria-haspopup');
   helpButton.title = helpLabel;
@@ -239,7 +242,7 @@ function mountScene(id, {focus = true} = {}) {
   $('#chapterLabel').textContent = PROGRESS[scene.step];
   $('#chapterProgress').value = scene.step;
   reflectStoryClock(storyMinutes(scene.time), scene.step >= 3 && scene.step < 10);
-  if (!activity2Step && !state.notices.has(id)) openGuide(id, false);
+  if (!activity2Step && !assignmentGuide && !state.notices.has(id)) openGuide(id, false);
   $('#exitBtn').hidden = id === 'LEFT';
   window.scrollTo({top: 0, behavior: 'instant'});
   window.MASULAudio?.enterScene({id, notify: scene.notify});
@@ -290,6 +293,10 @@ function mountScene(id, {focus = true} = {}) {
   $('#submitRecord', root)?.addEventListener('click', () => submitRecord(root));
   $('#closeStudy', root)?.addEventListener('click', leaveStudy);
   $('#restartStory', root)?.addEventListener('click', () => location.reload());
+  if (assignmentGuide && !state.notices.has(id)) {
+    state.notices.add(id);
+    openGuide(id, false);
+  }
 }
 
 async function replyToMaya(root, scene, signal) {
@@ -348,7 +355,7 @@ function closeGuide(restoreFocus = false) {
 }
 
 function openGuide(cue, focus) {
-  const assistantHelp = cue === 'A2_WORK' && $('#activity2AssistantHelp');
+  const assistantHelp = cue === 'A1_WORK' ? $('#activity1Guide') : cue === 'A2_WORK' && $('#activity2AssistantHelp');
   if (assistantHelp) {
     if (!assistantHelp.open) {
       assistantHelp.returnValue = '';
@@ -884,6 +891,10 @@ $('#mayaHelp').addEventListener('click', () => {
   openGuide(current, true);
 });
 $('#dismissGuide').addEventListener('click', () => closeGuide(true));
+$('#activity1GuideButton').addEventListener('click', () => openGuide('A1_WORK', true));
+$('#activity1Guide').addEventListener('close', () => {
+  if (current === 'A1_WORK' && !$('#activity1Guide').open) $('#mayaHelp').setAttribute('aria-expanded', 'false');
+});
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !$('#mayaGuide').hidden && !document.querySelector('dialog[open]')) closeGuide(true);
 });
@@ -902,6 +913,12 @@ function updateDemoView(root) {
   root.querySelectorAll('[data-preview-hidden]').forEach((element) => { element.hidden = Boolean(preview); });
   root.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = preview || !state.status.demo_access; });
   root.querySelectorAll('[data-activity2-record-notice]').forEach((notice) => { notice.hidden = preview || !state.status.activity2_dilemma; });
+  const guideProvider = $('#activity1GuideProvider', root);
+  if (guideProvider) {
+    const provider = state.status.external_demo_chat ? 'OpenAI' : state.status.model_server_online ? 'Qwen' : '';
+    guideProvider.hidden = preview || !provider;
+    guideProvider.textContent = provider ? `AI Chat uses ${provider} for text replies.` : '';
+  }
   const finish = $('#submitRecord', root);
   if (finish) finish.textContent = preview ? 'Finish preview' : 'Submit my responses';
   const eligibilityCopy = $('#eligibility + span', root);

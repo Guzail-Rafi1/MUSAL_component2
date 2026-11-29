@@ -36,10 +36,30 @@
     <div class="guide-heading"><span class="maya-avatar" aria-hidden="true">✧</span><strong id="mayaGuideTitle">Story guide</strong></div>
     <p id="mayaGuideText"></p><button type="button" id="dismissGuide" class="button-main">Got it</button>
   </section>
+  <button id="activity1GuideButton" class="activity1-help-button" type="button" aria-haspopup="dialog" aria-controls="activity1Guide" hidden>
+    <span aria-hidden="true">✧</span> Need help?
+  </button>
 </aside>
 <main id="top"><div id="story" class="story"></div></main>
 <footer class="game-footer"><span id="footerMode">MASUL · Synthetic demo</span><button type="button" id="researcherBtn" class="quiet-btn">Researcher</button></footer>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<dialog id="activity1Guide" class="game-dialog activity1-guide" aria-labelledby="activity1GuideTitle">
+  <div class="activity1-guide-copy">
+    <p class="kicker">Activity 1 AI Guide</p>
+    <h2 id="activity1GuideTitle" tabindex="-1" autofocus>Hey! Need help getting started?</h2>
+    <dl class="activity1-guide-tabs">
+      <div><dt>Your assignment:</dt> <dd>Write a short fictional report explaining how AI can support students' learning without replacing their own thinking.</dd></div>
+      <div><dt>AI Chat:</dt> <dd>Use AI to understand the topic, brainstorm ideas, make a plan, or improve your writing. You can ask follow-up questions.</dd></div>
+      <div><dt>Document:</dt> <dd>Write your short report using your own understanding. Switch between the document and AI assistant whenever needed.</dd></div>
+      <div><dt>Resources:</dt> <dd>Review the fictional task instructions.</dd></div>
+    </dl>
+    <p class="activity1-guide-rule"><strong>Important:</strong> AI can support your learning, but don't ask it to write the entire final report for you.</p>
+    <p>When you're done, continue to the reflection questions. Answer all four. This is not graded. Don't enter personal information or real coursework. <span data-preview-hidden>Your AI interactions will be recorded for research.</span></p>
+    <p id="activity1GuideProvider" class="small-note" hidden></p>
+    <p data-preview-only class="small-note" hidden>Live AI chat and recording are available through the private demo link.</p>
+  </div>
+  <form method="dialog"><button class="button-main">Got it</button></form>
+</dialog>
 <dialog id="studyInfo" class="game-dialog" aria-labelledby="studyInfoTitle">
   <h2 id="studyInfoTitle">Participant information</h2>
   <p>Component 2 studies how students use AI in two fictional, non-assessed activities. Read the study team’s Participant Information Sheet for the full consent and withdrawal details.</p>
