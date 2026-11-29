@@ -42,6 +42,26 @@
 </aside>
 <main id="top"><div id="story" class="story"></div></main>
 <footer class="game-footer"><span id="footerMode">MASUL · Synthetic demo</span><button type="button" id="researcherBtn" class="quiet-btn">Researcher</button></footer>
+<button id="activityChatButton" class="activity-chat-launcher" type="button" aria-haspopup="dialog" aria-controls="activityChatDialog" hidden>
+  <span aria-hidden="true">✦</span> Ask AI
+</button>
+<dialog id="activityChatDialog" class="game-dialog activity-chat-dialog" aria-labelledby="activityChatTitle" aria-describedby="activityChatContext">
+  <header class="activity-chat-heading">
+    <div><h2 id="activityChatTitle" tabindex="-1" autofocus>Ask AI</h2><p id="activityChatContext" class="small-note"></p></div>
+    <form method="dialog"><button class="button-secondary" aria-label="Close AI chat">Close</button></form>
+  </header>
+  <p id="activityChatNotice" class="small-note" data-preview-hidden></p>
+  <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link.</p>
+  <div class="chat-history" data-chat-history role="log" aria-label="Activity AI conversation" tabindex="0" data-preview-hidden></div>
+  <div data-preview-hidden>
+    <form class="chat-compose" data-chat-form>
+      <label class="sr-only" for="activityChatInput">Message to the AI assistant</label>
+      <textarea id="activityChatInput" data-chat-input rows="2" maxlength="4500" placeholder="Ask about this activity…" required></textarea>
+      <button type="submit" class="button-main" data-chat-send>Send</button>
+    </form>
+    <p class="status-line" data-chat-status role="status"></p>
+  </div>
+</dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <dialog id="activity1Guide" class="game-dialog activity1-guide" aria-labelledby="activity1GuideTitle">
   <div class="activity1-guide-copy">

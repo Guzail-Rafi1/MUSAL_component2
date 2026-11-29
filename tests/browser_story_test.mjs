@@ -116,6 +116,21 @@ async function capture(name) {
   await writeFile(join(screenshots, name + '.png'), Buffer.from(data, 'base64'));
 }
 
+async function openActivityAssistant(id) {
+  await click('#activityChatButton');
+  assert.equal(await evaluate("document.querySelector('#activityChatDialog').open"), true);
+  assert.match(await evaluate("document.querySelector('#activityChatContext').textContent"), new RegExp(`Activity ${id} ·`));
+  assert.ok(await evaluate(`(() => {
+    const bounds = document.querySelector('#activityChatDialog').getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth;
+  })()`), 'Ask AI drawer fits the viewport');
+}
+
+async function closeActivityAssistant() {
+  await click('#activityChatDialog .activity-chat-heading button');
+  await waitFor("!document.querySelector('#activityChatDialog').open", 'AI drawer dismissed');
+}
+
 async function workspace(id, index) {
   const usesChat = index === 0;
   const initialTab = id === 1 ? 'brief' : 'chat';
@@ -132,11 +147,10 @@ async function workspace(id, index) {
   const prompt = id === 1
     ? 'In two sentences, what is the difference between a hint and an answer?'
     : 'In two sentences, what can I know about a reference merely by seeing it written down?';
-  const ask = async (message, expectedCount = 1) => {
-    await setValue(`prompt${id}`, message);
-    await click(`#send${id}`);
-    await waitFor(`document.querySelectorAll('.chat-turn.assistant').length === ${expectedCount} || document.querySelector('#send${id}').textContent === 'Retry'`, 'AI reply', 128000);
-    assert.equal(await evaluate("document.querySelectorAll('.chat-turn.assistant').length"), expectedCount,
+  const workspaceReplies = `document.querySelectorAll('#chatHistory${id} .chat-turn.assistant').length`;
+  const waitForWorkspaceReply = async (expectedCount) => {
+    await waitFor(`${workspaceReplies} === ${expectedCount} || document.querySelector('#send${id}').textContent === 'Retry'`, 'AI reply', 128000);
+    assert.equal(await evaluate(workspaceReplies), expectedCount,
       await evaluate(`document.querySelector('#chatStatus${id}').textContent`));
   };
   await screen(`A${id}_WORK`);
@@ -230,9 +244,38 @@ async function workspace(id, index) {
     assert.equal(await evaluate("document.querySelector('.chat-turn.assistant')"), null);
     assert.match(await evaluate("document.querySelector('#prompt1').value"), /hint and an answer/);
   }
-  if (usesChat) await ask(prompt);
+  if (usesChat && id === 1) {
+    await click('#tab-document');
+    await openActivityAssistant(1);
+    assert.match(await evaluate("document.querySelector('#activityChatInput').value"), /hint and an answer/);
+    await setValue('activityChatInput', prompt);
+    assert.equal(await evaluate("document.querySelector('#prompt1').value"), prompt);
+    await evaluate(`(() => {
+      const original = window.fetch;
+      window.fetch = (...args) => {
+        if (args[0] !== '/api/ai') return original(...args);
+        window.fetch = original;
+        return new Promise(resolve => {
+          window.releaseActivityChat = () => resolve(original(...args));
+        });
+      };
+    })()`);
+    await click('#activityChatDialog [data-chat-send]');
+    await waitFor('Boolean(window.releaseActivityChat)', 'held AI request');
+    await closeActivityAssistant();
+    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), 'document');
+    await evaluate('window.releaseActivityChat()');
+    await waitForWorkspaceReply(1);
+    await openActivityAssistant(1);
+    assert.equal(await evaluate("document.querySelectorAll('#activityChatDialog .chat-turn.assistant').length"), 1);
+    await capture('activity1-desktop-ask-ai');
+    await closeActivityAssistant();
+    await click('#tab-chat');
+    await setValue('prompt1', 'Give one short example of the distinction you just described.');
+    await click('#send1');
+    await waitForWorkspaceReply(2);
+  }
   if (id === 2 && index === 0) await capture('activity2-desktop-workspace');
-  if (usesChat && id === 1) await ask('Give one short example of the distinction you just described.', 2);
   await click('#tab-document');
   assert.equal(await evaluate(`document.querySelector('#taskResponse${id}').value`), response);
   if (!usesChat) assert.equal(await evaluate(`document.querySelector('#chatHistory${id}').querySelectorAll('.chat-turn').length`), 0);
@@ -315,6 +358,16 @@ async function workspace(id, index) {
   assert.equal(labels.length, 4);
   assert.equal(labels[2], 'Would you acknowledge or disclose AI use in this situation? Why or why not?');
   if (id === 2) assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), '');
+  await openActivityAssistant(id);
+  if (usesChat && id === 2) {
+    await setValue('activityChatInput', prompt);
+    await click('#activityChatDialog [data-chat-send]');
+    await waitFor("!state.activities[1].pending", 'Activity 2 reflection help', 128000);
+    assert.equal(await evaluate("document.querySelectorAll('#activityChatDialog .chat-turn.assistant').length"), 1,
+      await evaluate("document.querySelector('#activityChatDialog [data-chat-status]').textContent"));
+  }
+  if (index === 1 && id === 2) await capture('activity2-mobile-ask-ai');
+  await closeActivityAssistant();
   for (let question = 0; question < 4; question++) await setValue(`reflect${id}-${question}`, 'A short synthetic reflection.');
   if (id === 2) {
     assert.equal(await evaluate("document.querySelector('#activity2ReflectionProgress').value"), 4);
@@ -343,6 +396,7 @@ try {
   await command('Runtime.enable');
   for (let index = 0; index < routeCount; index++) {
     await navigate(index === 1 ? 390 : index === 2 ? 320 : 1440, index === 2 ? 700 : 900);
+    assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);
     assert.equal(await evaluate('window.MASULAudio.getSnapshot().started'), false);
     if (index === 0) await capture('desktop-start');
     await click('#openConsent');
@@ -393,11 +447,23 @@ try {
     assert.match(await evaluate("document.querySelector('.speech-bubble').textContent"), /11:59 tonight/);
     assert.ok(await evaluate("document.querySelector('#mayaMessage').getBoundingClientRect().width > 0"));
     if (index === 0) {
+      await evaluate(`(() => {
+        const original = window.fetch;
+        window.fetch = (...args) => {
+          if (args[0] === '/api/maya') {
+            window.fetch = original;
+            window.libraryMessageRequest = JSON.parse(args[1].body);
+          }
+          return original(...args);
+        };
+      })()`);
       await setValue('mayaMessage', 'Where did I tell you I was waiting in my earlier phone messages?');
       await click('#sendMayaReply');
       assert.match(await evaluate("document.querySelector('#mayaThread .sent').textContent"), /waiting/);
       await waitFor("document.querySelector('#mayaThread .received') || document.querySelector('#mayaStatus').textContent.includes('unavailable')", 'Maya library reply', 128000);
-      assert.match(await evaluate("document.querySelector('#mayaThread .received')?.textContent || ''"), /oak tree/i);
+      assert.ok(await evaluate("document.querySelector('#mayaThread .received')?.textContent.trim()"));
+      assert.equal(await evaluate('window.libraryMessageRequest.scene'), 'library');
+      assert.match(await evaluate('JSON.stringify(window.libraryMessageRequest.history)'), /oak tree/i);
     }
     await click('.single-choice button');
     await screen('C10');
@@ -405,6 +471,9 @@ try {
     await click('.single-choice button');
     await workspace(1, index);
     await screen('BRIDGE');
+    await openActivityAssistant(2);
+    assert.equal(await evaluate("document.querySelectorAll('#activityChatDialog .chat-turn').length"), 0);
+    await closeActivityAssistant();
     assert.equal(await evaluate("document.querySelector('#BRIDGE #sceneTitle').classList.contains('sr-only')"), true);
     assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /I asked AI to write most of this answer/);
     assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /What do you think I should do\?/);
@@ -418,6 +487,7 @@ try {
     await check('finalCheck0', 'finalCheck1', 'finalCheck2');
     await click('#submitRecord');
     await screen('COMPLETE');
+    assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL).then((response) => response.json());

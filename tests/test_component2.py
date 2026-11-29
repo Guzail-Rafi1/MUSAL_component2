@@ -256,6 +256,7 @@ class Component2ResearchTests(unittest.TestCase):
                     answer = json.loads(data)
                     self.assertIs(answer['simulated'], False)
                     self.assertNotIn('You are Maya', posted[-1]['messages'][0]['content'])
+                    self.assertIn('For reflection questions, clarify their wording.', posted[-1]['messages'][0]['content'])
                     self.assertNotIn(record['session_code'], json.dumps(posted[-1]))
                     self.assertEqual(answer['accepted_document_context'], 'Fictional report draft' if activity['id'] == 1 else '')
                     activity['turns'] = [

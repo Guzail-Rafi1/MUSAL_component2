@@ -646,7 +646,8 @@ def academic_reply(prompt, history=None, activity_id=1, document_context=''):
               '"help me understand my assignment", explain this fictional task directly instead of asking for their subject or real assignment. '
               'Never reproduce the protocol as a student message, invent prompts on the student\'s behalf, judge, grade, score, label misconduct, '
               'request identifiers, or claim an unverified citation is authentic or false. Respond naturally to the student\'s exact prompt '
-              'and do not steer them toward a preferred research decision.')
+              'and do not steer them toward a preferred research decision. For reflection questions, clarify their wording. '
+              'Leave the response in the student’s own words and never infer what they did.')
     if int(activity_id) == 2 and not APPROVED:
         system += '\n\nHere is the exact fictional answer shown in the workspace:\n' + ACTIVITY_TWO_DRAFT
     messages = [{'role': 'system', 'content': system}]

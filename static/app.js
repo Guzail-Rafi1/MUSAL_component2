@@ -2,6 +2,7 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const story = $('#story');
+const activityChatDialog = $('#activityChatDialog');
 const html = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[character]));
@@ -29,7 +30,8 @@ function newActivity(id) {
     id, scenario: ACTIVITIES[id].scenario,
     conversation_id: `C2A${id}_${randomId().replaceAll('-', '')}`,
     completion_status: 'incomplete', decisions: [], turns: [], dialogue: [], task_response: '',
-    reflections: ['', '', '', ''], selfcheck: false, tab: 'brief'
+    reflections: ['', '', '', ''], selfcheck: false, tab: 'brief',
+    promptDraft: '', pending: '', chatStatus: '', chatRetry: false
   };
 }
 
@@ -39,6 +41,7 @@ const state = {
 };
 let current = null;
 let screenScope = null;
+let sessionScope = new AbortController();
 let toastTimer = null;
 
 const button = (label, id, kind = 'button-main') => `<button type="button" class="${kind}" id="${id}">${label}</button>`;
@@ -211,6 +214,10 @@ function mountScene(id, {focus = true} = {}) {
   $('#toast').textContent = '';
   closeGuide();
   current = id;
+  if (activityChatDialog.open) activityChatDialog.close();
+  const chatAvailable = Boolean(activeChatActivity());
+  $('#activityChatButton').hidden = !chatAvailable;
+  document.body.classList.toggle('has-activity-chat', chatAvailable);
   const root = document.createElement('section');
   root.className = `game-screen screen-${scene.layout || 'narrative'}`;
   const activity2Step = state.status.activity2_dilemma && ACTIVITY2_STEPS[id];
@@ -531,7 +538,7 @@ async function sendActivity2Dialogue(activity, root, signal) {
     }
   } finally {
     activity.dialoguePending = send.disabled = input.readOnly = false;
-    window.MASULAudio?.setConversationActive(false);
+    updateConversationAudio();
   }
 }
 
@@ -582,16 +589,16 @@ function workspaceMarkup(id) {
       <div class="workspace-tabs" role="tablist" aria-label="Laptop workspace">${tabs}</div>
       <div class="laptop-screen">
         ${dilemma ? '' : briefPanel + documentPanel}
-        <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+        <section id="panel-chat" data-activity-chat="${id}" role="tabpanel" aria-labelledby="tab-chat" hidden>
           <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.${state.status.approved_storage_enabled ? '' : ' Chat is optional in this demo.'}</p>
           <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link. ${dilemma ? 'You can read Maya’s answer and continue to her questions.' : 'Use Document to continue the preview.'}</p>
-          <div class="chat-history" id="chatHistory${id}" role="log" aria-label="Activity ${id} AI conversation" data-preview-hidden></div>
-          <form class="chat-compose" id="chatForm${id}" data-preview-hidden>
+          <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-preview-hidden></div>
+          <form class="chat-compose" data-chat-form data-preview-hidden>
             <label class="sr-only" for="prompt${id}">Message to the AI assistant</label>
-            <textarea id="prompt${id}" rows="2" maxlength="4500" placeholder="Write a message…">${dilemma ? html(activity.promptDraft || '') : ''}</textarea>
-            <button type="submit" class="button-main" id="send${id}">Send</button>
+            <textarea id="prompt${id}" data-chat-input rows="2" maxlength="4500" placeholder="Write a message…"></textarea>
+            <button type="submit" class="button-main" id="send${id}" data-chat-send>Send</button>
           </form>
-          <p class="status-line" id="chatStatus${id}" role="status"></p>
+          <p class="status-line" id="chatStatus${id}" data-chat-status role="status"></p>
         </section>
         ${dilemma ? briefPanel + documentPanel : ''}
         <section id="panel-resources" role="tabpanel" aria-labelledby="tab-resources" tabindex="0" hidden>
@@ -669,10 +676,7 @@ function setupWorkspace(root, scene, signal) {
   task.addEventListener('input', updateDraft);
   disclosure?.addEventListener('input', updateDraft);
   $('#workspaceStudyInfo', root).addEventListener('click', openStudyInfo);
-  $('#chatForm' + id, root).addEventListener('submit', (event) => {
-    event.preventDefault();
-    sendAI(activity, root, signal);
-  });
+  bindAcademicChat($('#panel-chat', root), () => activity);
   if (dilemma) {
     assistantHelp.addEventListener('close', () => {
       if (signal.aborted) return;
@@ -681,7 +685,6 @@ function setupWorkspace(root, scene, signal) {
       if (assistantHelp.returnValue && activity.tab === 'chat') $('#tab-chat', root).focus({preventScroll: true});
     });
     wideWorkspace.addEventListener('change', fitWorkspace, {signal});
-    $('#prompt2', root).addEventListener('input', (event) => { activity.promptDraft = event.target.value; });
     $('#activity2WorkBack', root).addEventListener('click', () => {
       if (activity.pending) status.textContent = 'Wait for the assistant’s reply.';
       else mountScene('BRIDGE');
@@ -710,7 +713,7 @@ function setupWorkspace(root, scene, signal) {
     }
   });
   updateDraft();
-  renderHistory(activity, root);
+  renderAcademicChat(activity);
   select(activity.tab);
   const start = performance.now();
   const initialMinutes = storyMinutes(scene.time);
@@ -728,41 +731,93 @@ function setupWorkspace(root, scene, signal) {
   }, {once: true});
 }
 
-function renderHistory(activity, root, waitingPrompt) {
-  const history = $('#chatHistory' + activity.id, root);
+function activeChatActivity() {
+  if (!state.consent) return null;
+  const id = STORY_SCENES[current]?.activity || (current === 'BRIDGE' ? 2 : 0);
+  return state.activities[id - 1] || null;
+}
+
+function activityChatViews(activity) {
+  return document.querySelectorAll(`[data-activity-chat="${activity.id}"]`);
+}
+
+function bindAcademicChat(view, getActivity) {
+  const form = $('[data-chat-form]', view);
+  const input = $('[data-chat-input]', form);
+  input.addEventListener('input', () => {
+    const activity = getActivity();
+    if (!activity || activity.pending) return;
+    activity.promptDraft = input.value;
+    for (const other of activityChatViews(activity)) {
+      if (other !== view) $('[data-chat-input]', other).value = input.value;
+    }
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const activity = getActivity();
+    if (activity) sendAI(activity);
+  });
+}
+
+function renderAcademicChat(activity) {
   const turns = [...activity.turns];
-  if (waitingPrompt) turns.push({role: 'user', content: waitingPrompt, waiting: true});
-  history.innerHTML = turns.length
+  if (activity.pending) turns.push({role: 'user', content: activity.pending, waiting: true});
+  const messages = turns.length
     ? turns.map((turn) => `<div class="chat-turn ${turn.role}"><strong>${turn.role === 'user' ? 'You' : 'AI assistant'}</strong>
       <p>${html(turn.content)}</p>
       ${turn.waiting ? '<small>Sending…</small>' : ''}</div>`).join('')
     : '<p class="small-note">Your conversation starts here.</p>';
-  history.scrollTop = history.scrollHeight;
+  for (const view of activityChatViews(activity)) {
+    const input = $('[data-chat-input]', view);
+    const send = $('[data-chat-send]', view);
+    const history = $('[data-chat-history]', view);
+    if (input.value !== activity.promptDraft) input.value = activity.promptDraft;
+    send.disabled = input.readOnly = Boolean(activity.pending);
+    send.textContent = activity.pending ? 'Sending…' : activity.chatRetry ? 'Retry' : 'Send';
+    $('[data-chat-status]', view).textContent = activity.chatStatus;
+    if (history.innerHTML !== messages) {
+      history.innerHTML = messages;
+      history.scrollTop = history.scrollHeight;
+    }
+  }
 }
 
-async function sendAI(activity, root, signal) {
+function updateConversationAudio() {
+  window.MASULAudio?.setConversationActive(state.activities.some((activity) => activity.pending || activity.dialoguePending));
+}
+
+async function sendAI(activity) {
   const id = activity.id;
-  const input = $('#prompt' + id, root);
-  const send = $('#send' + id, root);
-  const status = $('#chatStatus' + id, root);
-  const prompt = input.value.trim();
+  const signal = sessionScope.signal;
+  const prompt = activity.promptDraft.trim();
   const draft = id === 1 ? activity.task_response.trim().slice(0, 6000) : '';
-  if (!prompt || activity.pending) return;
-  if (activity.turns.length >= 80) return announce('This conversation has reached its message limit. You can still edit and reflect.');
-  if (IDENTIFIER.test(prompt) || IDENTIFIER.test(draft)) return announce('Remove possible identifiers from your message and fictional draft.');
+  if (!state.consent || publicPreview() || !prompt || activity.pending) return;
+  const problem = activity.turns.length >= 80 ? 'This conversation has reached its message limit.'
+    : IDENTIFIER.test(prompt) || IDENTIFIER.test(draft) ? 'Remove possible identifiers from your message and fictional draft.' : '';
+  if (problem) {
+    activity.chatStatus = problem;
+    renderAcademicChat(activity);
+    if (!activityChatDialog.open) announce(problem);
+    return;
+  }
   const previous = activity.turns.at(-1);
   const promptId = `${activity.conversation_id}-T${activity.turns.length + 1}`;
   const createdAt = new Date().toISOString();
-  activity.pending = true;
-  send.disabled = true;
-  send.textContent = 'Sending…';
-  input.readOnly = true;
-  status.textContent = 'The assistant is working on your reply…';
+  activity.pending = prompt;
+  activity.chatStatus = 'The assistant is working on your reply…';
   const slow = setTimeout(() => {
-    if (!signal.aborted) status.textContent = 'The reply is taking a little longer. You can keep working in Document.';
+    if (signal.aborted) return;
+    activity.chatStatus = 'The reply is taking a little longer. You can close this chat and keep working.';
+    renderAcademicChat(activity);
   }, 12000);
-  renderHistory(activity, root, prompt);
-  window.MASULAudio?.setConversationActive(true);
+  renderAcademicChat(activity);
+  updateConversationAudio();
   try {
     const request = await fetch('/api/ai', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
@@ -785,24 +840,21 @@ async function sendAI(activity, root, signal) {
       created_at: new Date().toISOString(), follow_up_to_turn_id: promptId, document_context: '',
       redaction_count: Number(response.response_redaction_count || 0), exchange_proof: response.exchange_proof
     });
-    input.value = '';
-    if (id === 2 && state.status.activity2_dilemma) activity.promptDraft = '';
-    send.textContent = 'Send';
-    status.textContent = 'Reply received.';
-    $('#workspaceStatus' + id, root).textContent = '';
-    renderHistory(activity, root);
+    activity.promptDraft = '';
+    activity.chatRetry = false;
+    activity.chatStatus = 'Reply received.';
+    const workspaceStatus = $('#workspaceStatus' + id);
+    if (workspaceStatus) workspaceStatus.textContent = '';
   } catch (error) {
     if (!signal.aborted) {
-      status.textContent = `${error.message} Your message is still here.${state.status.approved_storage_enabled ? '' : ' You can continue in Document.'}`;
-      send.textContent = 'Retry';
-      renderHistory(activity, root);
+      activity.chatStatus = `${error.message} Your message is still here.`;
+      activity.chatRetry = true;
     }
   } finally {
     clearTimeout(slow);
-    activity.pending = false;
-    send.disabled = false;
-    input.readOnly = false;
-    window.MASULAudio?.setConversationActive(false);
+    activity.pending = '';
+    if (!signal.aborted) renderAcademicChat(activity);
+    updateConversationAudio();
   }
 }
 
@@ -855,6 +907,7 @@ function setupReflection(root, id) {
     if (activity.reflections.some((value) => !value)) return announce('Answer all four reflection questions.');
     if (activity.reflections.some((value) => IDENTIFIER.test(value))) return announce('Remove possible identifying information from your reflections.');
     if (!activity.selfcheck) return announce('Complete the privacy confirmation to continue.');
+    if (activity.pending) return announce('Wait for the AI reply before continuing.');
     activity.completion_status = 'complete';
     mountScene(id === 1 ? 'BRIDGE' : 'END_CARD');
   });
@@ -911,6 +964,8 @@ async function submitRecord(root) {
 
 function leaveStudy() {
   if (state.submitting) return announce('Wait for the submission confirmation.');
+  sessionScope.abort();
+  sessionScope = new AbortController();
   state.activities = [newActivity(1), newActivity(2)];
   state.consent = false;
   state.maya = [];
@@ -923,6 +978,25 @@ $('#mayaHelp').addEventListener('click', () => {
   openGuide(current, true);
 });
 $('#dismissGuide').addEventListener('click', () => closeGuide(true));
+bindAcademicChat(activityChatDialog, activeChatActivity);
+$('#activityChatButton').addEventListener('click', () => {
+  const activity = activeChatActivity();
+  if (!activity || activityChatDialog.open) return;
+  activityChatDialog.dataset.activityChat = activity.id;
+  $('#activityChatContext').textContent = `Activity ${activity.id} · ${ACTIVITIES[activity.id].name}`;
+  const provider = state.status.external_demo_chat ? 'Powered by OpenAI. ' : '';
+  const draftNotice = activity.id === 1 ? ' Sending includes up to 6,000 characters of your fictional draft.' : '';
+  $('#activityChatNotice').textContent = `${provider}Use fictional details only. Prompts and replies are included if you submit.${draftNotice}`;
+  updateDemoView(activityChatDialog);
+  activityChatDialog.showModal();
+  renderAcademicChat(activity);
+});
+activityChatDialog.addEventListener('close', () => {
+  if (activityChatDialog.open) return;
+  delete activityChatDialog.dataset.activityChat;
+  $('[data-chat-history]', activityChatDialog).replaceChildren();
+  $('[data-chat-input]', activityChatDialog).value = '';
+});
 $('#activity1GuideButton').addEventListener('click', () => openGuide('A1_WORK', true));
 $('#activity1Guide').addEventListener('close', () => {
   if (current === 'A1_WORK' && !$('#activity1Guide').open) $('#mayaHelp').setAttribute('aria-expanded', 'false');
