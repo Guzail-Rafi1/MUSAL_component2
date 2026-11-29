@@ -114,7 +114,7 @@ function phoneMarkup(scene) {
 }
 
 function mayaChatMarkup(scene) {
-  const introduction = scene === 'phone' ? '<p class="message-bubble received">Hey! Meet me outside the library when you get to university. I need to tell you something.</p>' : '';
+  const introduction = scene === 'phone' ? '<p class="message-bubble received">Hey, meet me outside the library when you get in. Something came up.</p>' : '';
   return `<div class="maya-chat">
     <div id="mayaThread" class="message-thread" role="log" aria-label="Fictional conversation with Maya">${introduction}${state.maya.filter((message) => message.scene === scene).map(mayaBubble).join('')}</div>
     <form id="mayaForm" class="maya-compose" data-preview-hidden>
@@ -215,13 +215,14 @@ function mountScene(id, {focus = true} = {}) {
   const activity2Step = state.status.activity2_dilemma && ACTIVITY2_STEPS[id];
   if (activity2Step) root.classList.add('activity2-screen');
   const art = activity2Step === 1 ? 'maya-library-table' : scene.art;
-  const title = activity2Step === 1 ? 'Maya shows you her answer' : activity2Step === 2 ? 'Look into Maya’s answer' : scene.title;
+  const title = activity2Step === 1 ? 'Activity 2' : activity2Step === 2 ? 'Look into Maya’s answer' : scene.title;
+  const hideHeading = activity2Step === 1 || ['dialogue', 'thought'].includes(scene.layout);
   root.id = id;
   root.setAttribute('aria-labelledby', 'sceneTitle');
   root.innerHTML = `<img class="scene-art" src="${image(art)}" alt="" fetchpriority="high">
     <div class="screen-content"><div class="scene-panel">
       <p class="kicker scene-chapter">${activity2Step ? `Activity 2 · ${activity2Step} of 6` : scene.activity ? `Activity ${scene.activity} of 2` : id === 'P00' ? 'Interactive research experience' : html(PROGRESS[scene.step])}</p>
-      <h1 id="sceneTitle" tabindex="-1"${['dialogue', 'thought'].includes(scene.layout) ? ' class="sr-only"' : ''}>${html(title)}</h1>
+      <h1 id="sceneTitle" tabindex="-1"${hideHeading ? ' class="sr-only"' : ''}>${html(title)}</h1>
       ${renderBody(scene)}
     </div></div>`;
   story.replaceChildren(root);

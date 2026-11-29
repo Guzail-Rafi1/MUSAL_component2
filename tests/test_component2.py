@@ -111,9 +111,12 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(messages[-2]['content'], '[REDACTED EMAIL]')
         self.assertIn('I waited by the clock.', messages[-1]['content'])
         self.assertTrue(messages[-1]['content'].endswith('Reply to this latest face-to-face line:\nRemember the clock?'))
-        with patch.object(run, 'qwen_chat', return_value=('See you there!', run.MODEL)) as phone:
+        with patch.object(run, 'qwen_chat', return_value=('Something came up. I’ll explain in person.', run.MODEL)) as phone:
             run.maya_reply('phone', 'What is this about?', history[:3])
-        self.assertNotIn(run.ACTIVITY_ONE_QUESTION, phone.call_args.args[0][0]['content'])
+        phone_context = phone.call_args.args[0][0]['content']
+        self.assertNotIn(run.ACTIVITY_ONE_QUESTION, phone_context)
+        self.assertIn('one short line with a quiet, urgent tone', phone_context)
+        self.assertIn('Keep the reason and the deadline for the face-to-face conversation', phone_context)
         self.assertEqual(phone.call_args.args[0][-2]['content'], 'We can talk more when I meet you.')
         with patch.object(run, 'qwen_chat', return_value=('Short answer.', run.MODEL)) as academic:
             run.academic_reply('What can I verify?', [], 2)

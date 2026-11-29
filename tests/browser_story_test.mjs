@@ -324,6 +324,7 @@ try {
     await click('.single-choice button');
     await workspace(1, index);
     await screen('BRIDGE');
+    assert.equal(await evaluate("document.querySelector('#BRIDGE #sceneTitle').classList.contains('sr-only')"), true);
     assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /I asked AI to write most of this answer/);
     assert.match(await evaluate("document.querySelector('#BRIDGE').textContent"), /What do you think I should do\?/);
     if (index < 2) await capture(index ? 'activity2-mobile-intro' : 'activity2-desktop-intro');

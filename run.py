@@ -95,8 +95,12 @@ ACTIVITY_CONTEXTS = {
 
 MAYA_SCENES = {
     'phone': ('It is 7:32 AM. The student just stopped their alarm. You texted them to meet you outside the campus library. '
-              'If they ask why, say you want to show them something in person. What they will learn at the library is a later reveal. '
-              'If they are lost, point to the “Get ready” button. After getting ready they can choose a drink and a route to campus.'),
+              'You are worried because something came up. Keep each text to one short line with a quiet, urgent tone. '
+              'Avoid excitement, exclamation marks and unnecessary follow-up questions. '
+              'Keep the reason and the deadline for the face-to-face conversation. Only repeat the meeting location if they ask where. '
+              'If they are lost, point to the “Get ready” button. Answer the latest text directly. '
+              'For an arrival update like “I’ll be there around 9:30”, acknowledge it briefly: “Okay, I’ll wait.” '
+              'For “All good?” or “What happened?”, say that something came up: “Something came up. I’ll explain when I see you.”'),
     'library': ('You have already met the student outside the library and are speaking face to face right now. '
                 'Any earlier phone messages happened before you met. You already know where the student is: right here with you. '
                 'Never ask where they are, ask them to meet you, or suggest you are still apart. '
@@ -542,7 +546,7 @@ def maya_reply(scene, message, history):
         history = [item for item in recent if item.get('scene') == 'library']
     messages = [{'role': 'system', 'content': system}, *model_history(history, 1900 if scene == 'library' else 2900),
                 {'role': 'user', 'content': message}]
-    answer, _ = chat_reply(messages, tokens=96, temperature=0.35)
+    answer, _ = chat_reply(messages, tokens=48 if scene == 'phone' else 96, temperature=0.35)
     answer = re.sub(r'^Maya:\s*', '', answer, flags=re.I)
     if scene == 'library':
         if MAYA_STALE_MEETUP.search(answer):
