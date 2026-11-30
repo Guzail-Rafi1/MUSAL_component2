@@ -269,7 +269,6 @@ function submissionPortalMarkup(title) {
               <span class="portal-receipt-check" aria-hidden="true">✓</span>
               <h2 id="portalReceiptTitle" tabindex="-1">Submitted Successfully — 11:59 PM</h2>
               <p>AI and Learning.docx</p>
-              ${button('Return to Maya', 'returnToMaya')}
             </section>
             <p id="portalStatus" class="status-line sr-only" role="status"></p>
           </div>
@@ -421,6 +420,7 @@ function setupSubmissionPortal(root, signal) {
   const guide = $('#mayaGuide');
   let draggingReport = false;
   let frame = 0;
+  let celebrationTimer;
 
   const attach = () => {
     if (report.disabled) return;
@@ -433,8 +433,7 @@ function setupSubmissionPortal(root, signal) {
     status.textContent = 'Workspace report attached.';
     if (!guide.hidden) openGuide('ENDING_PORTAL', false);
   };
-  back.addEventListener('click', () => mountScene(state.fictionalSubmitted ? 'ENDING_SUCCESS' : 'ENDING_LIBRARY'));
-  $('#returnToMaya', root).addEventListener('click', () => mountScene('ENDING_SUCCESS'));
+  back.addEventListener('click', () => mountScene('ENDING_LIBRARY'));
   $('#submissionHelp', root).addEventListener('click', () => openGuide('ENDING_PORTAL', true));
   report.addEventListener('click', attach);
   dropzone.addEventListener('click', attach);
@@ -475,7 +474,8 @@ function setupSubmissionPortal(root, signal) {
 
   submit.addEventListener('click', () => {
     if (submit.disabled) return;
-    submit.disabled = back.disabled = report.disabled = dropzone.disabled = true;
+    submit.disabled = report.disabled = dropzone.disabled = true;
+    back.hidden = true;
     submit.textContent = 'Submitting…';
     report.draggable = false;
     $('#fictionalUpload', root).hidden = false;
@@ -497,15 +497,17 @@ function setupSubmissionPortal(root, signal) {
       const clock = $('#desktopClock', root);
       clock.dateTime = '23:59';
       clock.textContent = '11:59 PM';
-      back.textContent = 'Return to Maya';
-      back.disabled = false;
       if (!guide.hidden) openGuide('ENDING_PORTAL', false);
       showPortal();
       $('#portalReceiptTitle', root).focus();
+      celebrationTimer = setTimeout(() => mountScene('ENDING_SUCCESS'), 1800);
     };
     frame = requestAnimationFrame(animate);
   });
-  signal.addEventListener('abort', () => cancelAnimationFrame(frame), {once: true});
+  signal.addEventListener('abort', () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(celebrationTimer);
+  }, {once: true});
 }
 
 function recordChoice(scene, option) {
@@ -707,7 +709,7 @@ function openGuide(cue, focus) {
   let guideText = MAYA_GUIDE[cue];
   if (cue === 'A2_WORK') guideText = 'Write your response in Document when you’re ready.';
   if (cue === 'ENDING_PORTAL') {
-    if (state.fictionalSubmitted) guideText = 'Your report went through. Return to Maya.';
+    if (state.fictionalSubmitted) guideText = 'Your report went through. The story continues automatically.';
     else if ($('#endingDropzone[aria-pressed="true"]')) guideText = 'Your report is attached. Choose Submit Assignment.';
   }
   $('#mayaGuideTitle').textContent = cue === 'ENDING_PORTAL' ? 'Submission guide' : 'Story guide';

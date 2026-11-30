@@ -433,12 +433,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 }
 .desktop-dock > button { justify-self: start; }
 .desktop-dock .button-secondary { min-height: 2.5rem; padding: .4rem .7rem; border-radius: .42rem; background: #2b253b; }
-.desktop-app-switcher { display: flex; gap: .38rem; }
+.desktop-app-switcher { display: flex; grid-column: 2; gap: .38rem; }
 .desktop-app-switcher button { display: flex; align-items: center; gap: .5rem; }
 .desktop-app-switcher button[aria-expanded="false"] { background: #171420; border-style: dashed; }
 .desktop-app-switcher .portal-brand-mark { width: 1.23rem; border-radius: .3rem; font-size: .75rem; }
 .desktop-dock time {
-  justify-self: end; color: var(--ink); font-weight: 720; white-space: nowrap; font-size: .88rem; font-variant-numeric: tabular-nums;
+  grid-column: 3; justify-self: end; color: var(--ink); font-weight: 720; white-space: nowrap; font-size: .88rem; font-variant-numeric: tabular-nums;
 }
 
 @media (min-width: 801px) {
@@ -466,6 +466,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 @media (max-width: 580px) {
   .desktop-dock { grid-template-columns: 1fr auto; }
   .desktop-app-switcher { display: none; }
+  .desktop-dock time { grid-column: 2; }
 }
 @media (max-width: 420px) {
   .desktop-file-path { overflow-wrap: anywhere; }

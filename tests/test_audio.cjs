@@ -25,7 +25,7 @@ function loadAudioDirector({calm = false} = {}) {
   class Param {
     constructor() { this.value = 0; this.ramps = []; }
     cancelAndHoldAtTime() {}
-    setValueAtTime() {}
+    setValueAtTime(value) { this.value = value; }
     linearRampToValueAtTime(value, end) { this.ramps.push({value, end}); }
     exponentialRampToValueAtTime() {}
   }
@@ -47,7 +47,7 @@ function loadAudioDirector({calm = false} = {}) {
     createOscillator() {
       return {...node(),
         setPeriodicWave(wave) { this.wave = wave; },
-        start(at) { played.push({at, pitch: this.frequency.value, wave: this.wave}); },
+        start(at) { played.push({at, pitch: this.frequency.value, type: this.type, wave: this.wave}); },
         stop() {}
       };
     }
@@ -134,17 +134,24 @@ test('reduced-motion users get quiet sustained harmony without pulses or scene e
 });
 
 test('the alarm repeats on the alarm screen and stops before the phone message', async () => {
-  const {audio, played, advance, timers} = loadAudioDirector();
+  const {audio, context, played, advance, timers} = loadAudioDirector();
   audio.enterScene({id: 'P01'});
   await audio.start();
   assert.equal(audio.getSnapshot().alarmRinging, true);
-  const firstRing = played.filter((note) => !note.wave).length;
-  assert.equal(firstRing, 3);
-  advance(2.1);
-  assert.ok(played.filter((note) => !note.wave).length >= firstRing + 3);
+  const firstRing = played.filter((note) => !note.wave);
+  assert.equal(firstRing.length, 8);
+  assert.deepEqual(firstRing.filter((note) => note.type === 'triangle').map((note) => note.pitch), [784, 988, 880, 1175]);
+  assert.equal(context.gains[1].ramps.at(-1).value, 0.20, 'background score ducks during the alarm');
+  advance(1.65);
+  assert.equal(played.filter((note) => !note.wave).length, firstRing.length * 2);
+  audio.toggle();
+  assert.equal(audio.getSnapshot().alarmRinging, false);
+  audio.toggle();
+  assert.equal(audio.getSnapshot().alarmRinging, true);
   const timerCount = timers.size;
   audio.enterScene({id: 'PHONE'});
   assert.equal(audio.getSnapshot().alarmRinging, false);
+  assert.equal(context.gains[1].ramps.at(-1).value, 1, 'the background score returns after Stop alarm');
   assert.equal(timers.size, timerCount - 1);
 });
 

@@ -503,9 +503,9 @@ async function finishStory(index) {
   await waitFor("!document.querySelector('#portalReceipt').hidden", 'fictional submission receipt');
   assert.equal(await evaluate("document.querySelector('#portalReceiptTitle').textContent"), 'Submitted Successfully — 11:59 PM');
   assert.equal(await evaluate("document.querySelector('#desktopClock').textContent"), '11:59 PM');
+  assert.equal(await evaluate("document.querySelector('#portalReceipt button') === null && document.querySelector('#backToEndingLibrary').hidden"), true);
   assert.equal(await evaluate('window.researchSaveRequests'), 0);
   if (index === 0) await capture('ending-portal-receipt');
-  await click('#returnToMaya');
   await screen('ENDING_SUCCESS');
   assert.equal(await evaluate("document.querySelector('.story-side > #mayaGuide').hidden"), true);
   assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'We made it!');

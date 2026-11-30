@@ -10,6 +10,8 @@
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const CROSSFADE_SECONDS = 1.5;
   const MAX_VOLUME = 0.25;
+  const ALARM_INTERVAL_MS = 1650;
+  const ALARM_CHIME = [[0, 784], [0.16, 988], [0.36, 880], [0.54, 1175]];
   const PROFILES = {
     morning: {ambience: 'dawn', cue: 'morning', mix: 1},
     cafe: {ambience: 'cafe', cue: 'cafe', mix: 0.93},
@@ -159,7 +161,8 @@
     setParam(masterGain.gain, targetVolume(), seconds);
     const conversationDuck = conversationActive ? 0.30 : 1;
     const motionDuck = reducedMotion.matches ? 0.72 : 1;
-    setParam(focusGain.gain, PROFILES[currentProfile].mix * conversationDuck * motionDuck, focusSeconds);
+    const alarmDuck = pendingScene?.id === 'P01' && canPlayEffects() ? 0.20 : 1;
+    setParam(focusGain.gain, PROFILES[currentProfile].mix * conversationDuck * motionDuck * alarmDuck, focusSeconds);
     score?.setPlaying(started && targetVolume() > 0);
     syncAlarm();
   }
@@ -193,11 +196,11 @@
     return started && targetVolume() > 0 && !reducedMotion.matches;
   }
 
-  function makeTone(start, frequency, duration, level, endFrequency) {
+  function makeTone(start, frequency, duration, level, endFrequency, waveform = 'sine') {
     if (!context || !enabled || reducedMotion.matches) return;
     const oscillator = context.createOscillator();
     const gain = context.createGain();
-    oscillator.type = 'sine';
+    oscillator.type = waveform;
     oscillator.frequency.setValueAtTime(frequency, start);
     if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(endFrequency, start + duration);
     gain.gain.setValueAtTime(0.0001, start);
@@ -211,15 +214,18 @@
 
   function playAlarm() {
     if (!canPlayEffects() || pendingScene?.id !== 'P01') return;
-    const now = context.currentTime + 0.08;
-    alarmNotes = [0, 0.36, 0.72].map((offset, index) => makeTone(now + offset, index % 2 ? 620 : 510, 0.24, 0.042));
+    const now = context.currentTime + 0.035;
+    alarmNotes = ALARM_CHIME.flatMap(([offset, pitch]) => [
+      makeTone(now + offset, pitch, 0.27, 0.13, null, 'triangle'),
+      makeTone(now + offset, pitch * 2, 0.15, 0.025)
+    ]);
   }
 
   function syncAlarm() {
     const shouldRing = pendingScene?.id === 'P01' && canPlayEffects();
     if (shouldRing && alarmTimer === null) {
       playAlarm();
-      alarmTimer = window.setInterval(playAlarm, 2100);
+      alarmTimer = window.setInterval(playAlarm, ALARM_INTERVAL_MS);
     } else if (!shouldRing && alarmTimer !== null) {
       window.clearInterval(alarmTimer);
       alarmTimer = null;
@@ -254,7 +260,7 @@
   }
 
   function playBird() {
-    if (currentProfile !== 'morning' || !canPlayEffects()) return;
+    if (currentProfile !== 'morning' || pendingScene?.id === 'P01' || !canPlayEffects()) return;
     const now = context.currentTime + 0.04;
     makeTone(now, 1650, 0.18, 0.009, 2250);
     makeTone(now + 0.24, 1850, 0.16, 0.007, 2450);
@@ -269,6 +275,7 @@
 
   function enterScene(scene) {
     if (scene?.id === pendingScene?.id) return;
+    const leavingAlarm = pendingScene?.id === 'P01';
     pendingScene = scene || {};
     const previousProfile = currentProfile;
     currentProfile = profileForScene(pendingScene);
@@ -276,8 +283,9 @@
     if (previousProfile !== currentProfile) {
       crossfadeTo(currentProfile);
       updateOutput(CROSSFADE_SECONDS);
+    } else if (leavingAlarm || pendingScene.id === 'P01') {
+      updateOutput(0.22);
     }
-    syncAlarm();
     scheduleSceneEffects(pendingScene);
   }
 
