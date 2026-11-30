@@ -297,6 +297,10 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data=tampered)[0], 400)
                 old_version = {**record, 'client_version': run.INVESTIGATION_CLIENT_VERSION}
                 self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data=old_version)[0], 400)
+                status, data, _ = request('POST', '/api/submit', cookie=demo_cookie, data=record)
+                self.assertEqual(status, 400)
+                self.assertIn('required for Activity 2', json.loads(data)['error'])
+                self.store.submit(run.normalise_payload(record))
                 self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data=record)[0], 200)
                 detail = self.store.session_detail(record['session_code'])
                 self.assertEqual([row['ai_tool'] for row in detail['activities']], ['OpenAI API'] * 2)
@@ -397,6 +401,48 @@ class Component2ResearchTests(unittest.TestCase):
                          {'stated_advice', 'stated_disclosure', 'stated_disclosure_reason'})
         tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
         self.assertTrue(any('is that even allowed?' in row for row in tables['04_AI_Turns']))
+
+    def test_current_client_requires_a_verified_activity2_exchange(self):
+        from types import SimpleNamespace
+        record = self.fixtures[0]
+        record['client_version'] = run.ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION
+        record['activities'][0]['turns'] = []
+        activity = record['activities'][1]
+        session_code, conversation = record['session_code'], activity['conversation_id']
+        activity.update(turns=[], dialogue=[])
+        received = []
+        handler = SimpleNamespace(send_json=lambda status, exchange: received.append((status, exchange)))
+        for text in ('I would read the draft again.', 'No.', 'Because the instructions are unclear.'):
+            body = {'client_version': record['client_version'], 'history': activity['dialogue'], 'written': True}
+            run.Handler.adaptive_dialogue(handler, body, session_code, conversation, text, 0)
+            status, exchange = received[-1]
+            self.assertEqual(status, 200, exchange)
+            exchange.pop('next_prompt')
+            activity['dialogue'].append(exchange)
+
+        with self.assertRaisesRegex(ValueError, 'required for Activity 2'):
+            run.normalise_payload(record)
+        prompt = {'role': 'user', 'turn_id': f'{conversation}-T1', 'content': 'What does the fictional draft claim?',
+                  'model': run.OPENAI_MODEL}
+        reply = {'role': 'assistant', 'turn_id': f'{conversation}-T2', 'content': 'The draft claims automated feedback improves performance.',
+                 'model': run.OPENAI_MODEL, 'follow_up_to_turn_id': prompt['turn_id']}
+        activity['turns'] = [prompt]
+        with self.assertRaisesRegex(ValueError, 'required for Activity 2'):
+            run.normalise_payload(record)
+        activity['turns'].append(reply)
+        with self.assertRaisesRegex(ValueError, 'could not be verified'):
+            run.normalise_payload(record)
+        reply['exchange_proof'] = run.sign_exchange(session_code, 2, conversation, prompt['turn_id'],
+                                                    prompt['content'], '', reply['content'], reply['model'])
+        reply['simulated'] = True
+        with self.assertRaisesRegex(ValueError, 'inconsistent'):
+            run.normalise_payload(record)
+        reply['simulated'] = False
+        self.store.submit(run.normalise_payload(record))
+        detail = self.store.session_detail(session_code)
+        self.assertEqual([item['ai_use_required'] for item in detail['summaries']], [0, 1])
+        self.assertEqual([item['ai_use_requirement_status'] for item in detail['summaries']], ['not_required_not_used', 'met'])
+        self.assertEqual([(item['activity_id'], item['role']) for item in detail['turns']], [(2, 'student'), (2, 'ai')])
 
     def test_maya_rephrases_an_unanswered_question_instead_of_echoing_it(self):
         answers = {'advice': 'I would reread the draft.'}

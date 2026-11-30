@@ -203,7 +203,7 @@ async function workspace(id, index) {
     assert.equal(await evaluate('state.activities[1].decisions.length'), 0, 'Showing the chat by default is not a recorded action');
     assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /2 of 6/);
     assert.equal(await evaluate("document.querySelector('#activity2AssistantHelp').open"), true);
-    assert.match(await evaluate("document.querySelector('#activity2AssistantHelp').textContent"), /ask the AI assistant your own questions about her draft/);
+    assert.match(await evaluate("document.querySelector('#activity2AssistantHelp').textContent"), /at least one question about Maya’s draft/);
     assert.equal(await evaluate("document.querySelectorAll('#activity2AssistantHelp li').length"), 4);
     if (index < 2) await capture(index === 0 ? 'activity2-help' : 'activity2-mobile-help');
     await click('#activity2AssistantHelp button[value="chat"]');
@@ -295,10 +295,42 @@ async function workspace(id, index) {
     await click('#send1');
     await waitForWorkspaceReply(2);
   }
-  if (id === 2 && index === 0) await capture('activity2-desktop-workspace');
+  if (id === 2) {
+    assert.equal(await evaluate("document.querySelector('#acceptAnswer2').disabled"), true);
+    assert.equal(await evaluate("document.querySelector('#activity2ChatRequirement').hidden"), false);
+    if (index === 0) await capture('activity2-desktop-workspace');
+    if (index < 2) {
+      await click('#tab-chat');
+      if (index === 0) {
+        await evaluate(`(() => {
+          const original = window.fetch;
+          window.fetch = (...args) => {
+            if (args[0] !== '/api/ai') return original(...args);
+            window.fetch = original;
+            return Promise.resolve(Response.json({error: 'The AI service is temporarily unavailable.'}, {status: 503}));
+          };
+        })()`);
+        await setValue('prompt2', prompt);
+        await click('#send2');
+        await waitFor("document.querySelector('#send2').textContent === 'Retry'", 'Activity 2 chat error');
+        assert.equal(await evaluate("document.querySelector('#acceptAnswer2').disabled"), true);
+        assert.equal(await evaluate("document.querySelector('#prompt2').value"), prompt);
+      }
+      await setValue('prompt2', prompt);
+      await click('#send2');
+    } else {
+      await openActivityAssistant(2);
+      await setValue('activityChatInput', prompt);
+      await click('#activityChatDialog [data-chat-send]');
+      await closeActivityAssistant();
+    }
+    await waitForWorkspaceReply(1);
+    assert.equal(await evaluate("document.querySelector('#acceptAnswer2').disabled"), false);
+    assert.equal(await evaluate("document.querySelector('#activity2ChatRequirement').hidden"), true);
+  }
   await click('#tab-document');
   assert.equal(await evaluate(`document.querySelector('#taskResponse${id}').value`), response);
-  if (!usesChat) assert.equal(await evaluate(`document.querySelector('#chatHistory${id}').querySelectorAll('.chat-turn').length`), 0);
+  if (!usesChat && id === 1) assert.equal(await evaluate("document.querySelectorAll('#chatHistory1 .chat-turn').length"), 0);
   await click(`#acceptAnswer${id}`);
   if (id === 2) {
     await screen('A2_DISCUSS');
@@ -383,7 +415,7 @@ async function workspace(id, index) {
     await setValue('activityChatInput', prompt);
     await click('#activityChatDialog [data-chat-send]');
     await waitFor("!state.activities[1].pending", 'Activity 2 reflection help', 128000);
-    assert.equal(await evaluate("document.querySelectorAll('#activityChatDialog .chat-turn.assistant').length"), 1,
+    assert.equal(await evaluate("document.querySelectorAll('#activityChatDialog .chat-turn.assistant').length"), 2,
       await evaluate("document.querySelector('#activityChatDialog [data-chat-status]').textContent"));
   }
   if (index === 1 && id === 2) await capture('activity2-mobile-ask-ai');
@@ -527,7 +559,7 @@ async function finishStory(index) {
   await screen('COMPLETE');
   assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Deadline Survived!');
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.ending-stats dd'), node => node.textContent)"),
-    ['2/2', index === 0 ? '3' : '0', '8', '100%']);
+    ['2/2', index === 0 ? '4' : '1', '8', '100%']);
   assert.equal(await evaluate("document.querySelector('#submitStatus').textContent"), '');
   assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);
   assert.equal(await evaluate('window.researchSaveRequests'), 0);
@@ -666,7 +698,7 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL, {headers: {'X-MASUL-Admin': adminKey}}).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v11');
+    assert.equal(detail.session.client_version, 'story-client-v12');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'opened_tool').length, index < 2 ? 1 : 0);
@@ -680,19 +712,19 @@ try {
       assert.equal(detail.decisions.some((decision) => decision.source_turn_id === clarification.turn_id), false);
     }
     assert.equal(detail.decisions.find((decision) => decision.decision_type === 'stated_advice').selected_option_label, ADVICE[index % ADVICE.length]);
-    assert.equal(detail.turns.length, index === 0 ? 6 : 0);
+    assert.equal(detail.turns.length, index === 0 ? 8 : 2);
+    assert.equal(detail.activities[1].prompt_count, index === 0 ? 2 : 1);
     assert.ok(detail.turns.every((turn) => !turn.simulated && /^gpt-/.test(turn.model_name)));
-    assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 1 : 0);
+    assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 2 : 0);
     assert.equal(detail.turns.some((turn) => turn.document_context), index === 0);
     assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint|fictionalSubmitted|AI and Learning\.docx/i);
     assert.equal(detail.reflections.length, 8);
     assert.deepEqual(detail.summaries.map((summary) => summary.ai_use_requirement_status),
-      [index === 0 ? 'optional_used' : 'not_required_not_used', index === 0 ? 'optional_used' : 'not_required_not_used']);
+      [index === 0 ? 'optional_used' : 'not_required_not_used', 'met']);
     await click('#closeStudy');
     await screen('LEFT');
     assert.match(await evaluate("document.querySelector('#LEFT').textContent"), /Your research record was saved/);
-    const academicChat = ['academic AI chat', 'AI tab opened without a prompt', 'AI tab unopened'][Math.min(index, 2)];
-    console.log(`PASS branch ${index + 1}, ${academicChat}, Maya dialogue, eight reflections, fictional ending and confirmed research save`);
+    console.log(`PASS branch ${index + 1}, required Activity 2 AI exchange, Maya dialogue, eight reflections, fictional ending and confirmed research save`);
   }
   await navigate(390, 844);
   await click('#openConsent');

@@ -33,7 +33,9 @@ DILEMMA_CLIENT_VERSION = 'story-client-v8'
 ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v9'
 FOLLOWUP_DIALOGUE_CLIENT_VERSION = 'story-client-v10'
 DIRECT_DIALOGUE_CLIENT_VERSION = 'story-client-v11'
-ADAPTIVE_DIALOGUE_CLIENTS = (ADAPTIVE_DIALOGUE_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENT_VERSION)
+ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION = 'story-client-v12'
+DIRECT_DIALOGUE_CLIENTS = (DIRECT_DIALOGUE_CLIENT_VERSION, ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION)
+ADAPTIVE_DIALOGUE_CLIENTS = (ADAPTIVE_DIALOGUE_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION, *DIRECT_DIALOGUE_CLIENTS)
 DIALOGUE_CLIENTS = (DIALOGUE_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION, DILEMMA_CLIENT_VERSION,
                     *ADAPTIVE_DIALOGUE_CLIENTS)
 
@@ -42,6 +44,8 @@ def requires_ai_exchange(activity_id, client_version=None, approved=False):
     """Keep the original exchange requirements when interpreting older records."""
     if approved:
         return True
+    if client_version == ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION:
+        return int(activity_id) == 2
     if client_version in (LIVE_CLIENT_VERSION, *DIALOGUE_CLIENTS):
         return False
     return int(activity_id) == 1 or client_version in (GUIDED_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION)
@@ -313,7 +317,7 @@ class ResearchStore:
                 connection.executescript(path.read_text(encoding='utf-8'))
                 connection.execute('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)', (version, utc_now()))
 
-    def submit(self, payload, analysis_enabled=False):
+    def submit(self, payload, analysis_enabled=False, *, existing_only=False):
         session_code = payload['session_code']
         now = utc_now()
         activities = payload.get('activities', [])
@@ -324,6 +328,8 @@ class ResearchStore:
         with self.connect() as connection:
             if connection.execute('SELECT 1 FROM sessions WHERE session_code=?', (session_code,)).fetchone():
                 return {'duplicate': True, 'session_code': session_code}
+            if existing_only:
+                raise ValueError('A complete live AI exchange is required for Activity 2.')
             connection.execute(
                 'INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                 (session_code, 'consented', 'complete' if complete else 'incomplete', self.mode,

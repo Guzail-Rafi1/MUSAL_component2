@@ -11,7 +11,7 @@ const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
 const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Final submission', 'Finished'];
 const CLIENT_VERSION = 'story-client-v5';
-const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v11';
+const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v12';
 const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6};
 const ACTIVITY2_DIALOGUE_FIELDS = ['advice', 'disclosure', 'disclosure_reason'];
 const STORY_DUE_MINUTE = 23 * 60 + 59;
@@ -170,7 +170,7 @@ function renderBody(scene) {
     case 'scenario':
       return `<p class="assignment-lead">${html(ACTIVITIES[scene.activity].brief)}</p>
         ${scene.activity === 2 ? fictionalAnswer() : ''}${protocolCard(scene.activity)}
-        <p class="small-note">Choose where you want to start. You can switch tools at any time. AI chat is optional in this demo.</p>${choices(scene)}`;
+        <p class="small-note">Choose where you want to start. You can switch tools at any time.</p>${choices(scene)}`;
     case 'a2-discuss':
       return activity2DialogueMarkup();
     case 'workspace':
@@ -891,7 +891,7 @@ function activity2AssistantHelpMarkup() {
     <h2 id="activity2AssistantHelpTitle">Help Maya decide</h2>
     <p id="activity2AssistantHelpIntro">Maya used AI to write her answer and is unsure whether to submit it.</p>
     <div data-preview-hidden>
-      <p>Before advising Maya, ask the AI assistant your own questions about her draft.</p>
+      <p>Ask the AI assistant at least one question about Maya’s draft and wait for its reply before advising her.</p>
       <ul>
         <li>What Maya’s answer means</li>
         <li>Claims or references that might need checking</li>
@@ -933,7 +933,7 @@ function workspaceMarkup(id) {
       <div class="laptop-screen">
         ${dilemma ? '' : briefPanel + documentPanel}
         <section id="panel-chat" data-activity-chat="${id}" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details. Chat is optional in this demo.</p>
+          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context. Chat is optional in Activity 1.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.</p>
           <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link. ${dilemma ? 'You can read Maya’s answer and continue to her questions.' : 'Use Document to continue the preview.'}</p>
           <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-preview-hidden></div>
           <form class="chat-compose" data-chat-form data-preview-hidden>
@@ -952,7 +952,9 @@ function workspaceMarkup(id) {
         </section>
       </div>
     </div>
-    <div class="laptop-footer">${dilemma ? button('Back to draft reveal', 'activity2WorkBack', 'button-secondary') : ''}<p id="workspaceStatus${id}" role="status"></p>${button(dilemma ? 'Continue to Maya →' : 'Continue to reflection', `acceptAnswer${id}`)}</div>
+    <div class="laptop-footer">${dilemma ? button('Back to draft reveal', 'activity2WorkBack', 'button-secondary') : ''}
+      ${id === 2 ? '<p id="activity2ChatRequirement" role="status" hidden>Send a message in AI chat and wait for a reply to continue.</p>' : ''}
+      <p id="workspaceStatus${id}" role="status"></p>${button(dilemma ? 'Continue to Maya →' : 'Continue to reflection', `acceptAnswer${id}`)}</div>
   </div>${dilemma ? activity2AssistantHelpMarkup() : ''}`;
 }
 
@@ -1034,6 +1036,7 @@ function setupWorkspace(root, scene, signal) {
     });
   }
   $('#acceptAnswer' + id, root).addEventListener('click', () => {
+    if (activity2NeedsExchange(activity)) return;
     updateDraft();
     if (dilemma) {
       if (activity.pending) status.textContent = 'Wait for the assistant’s reply.';
@@ -1105,6 +1108,12 @@ function bindAcademicChat(view, getActivity) {
   });
 }
 
+function activity2NeedsExchange(activity) {
+  return activity.id === 2 && !publicPreview() && !activity.turns.some(
+    (turn) => turn.role === 'assistant' && turn.simulated === false && turn.exchange_proof
+  );
+}
+
 function renderAcademicChat(activity) {
   const turns = [...activity.turns];
   if (activity.pending) turns.push({role: 'user', content: activity.pending, waiting: true});
@@ -1125,6 +1134,12 @@ function renderAcademicChat(activity) {
       history.innerHTML = messages;
       history.scrollTop = history.scrollHeight;
     }
+  }
+  const continueToMaya = activity.id === 2 && $('#acceptAnswer2');
+  if (continueToMaya) {
+    const needsExchange = activity2NeedsExchange(activity);
+    $('#activity2ChatRequirement').hidden = !needsExchange;
+    continueToMaya.disabled = needsExchange || Boolean(activity.pending);
   }
 }
 

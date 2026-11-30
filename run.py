@@ -22,8 +22,9 @@ from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
 from research_analysis import analyze_pending
 from research_export import build_workbook
 from research_store import (
-    ADAPTIVE_DIALOGUE_CLIENTS, ADAPTIVE_DIALOGUE_CLIENT_VERSION, DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION,
-    DILEMMA_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION,
+    ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, ADAPTIVE_DIALOGUE_CLIENTS, ADAPTIVE_DIALOGUE_CLIENT_VERSION,
+    DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, DILEMMA_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENTS,
+    DIRECT_DIALOGUE_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION,
     GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
     LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, ResearchStore, requires_ai_exchange,
 )
@@ -140,6 +141,7 @@ ACTIVITY2_PROMPTS = {
     ADAPTIVE_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
     FOLLOWUP_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
     DIRECT_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
+    ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION: ACTIVITY2_DILEMMA,
 }
 ACTIVITY2_MAX_REPLIES = 8
 ACTIVITY2_DILEMMA_REPLIES = 2
@@ -271,7 +273,7 @@ def question_only(text):
 def is_permission_question(answer, client_version):
     return question_only(answer) and (
         bool(PERMISSION_QUESTION.search(answer))
-        or (client_version == DIRECT_DIALOGUE_CLIENT_VERSION and 'use or not to use' in answer.casefold())
+        or (client_version in DIRECT_DIALOGUE_CLIENTS and 'use or not to use' in answer.casefold())
     )
 
 
@@ -393,7 +395,7 @@ def normalise_activity2_dialogue(session, activity, entries, client_version):
             following_stage = ACTIVITY2_STAGES[step] if next_prompt else None
             decisions = {stage: answer} if step <= 3 else {}
         turn_id = append_turn('student', answer, stage, 'participant', redactions=exchange['answer_redactions'])
-        if reply or client_version != DIRECT_DIALOGUE_CLIENT_VERSION:
+        if reply or client_version not in DIRECT_DIALOGUE_CLIENTS:
             append_turn('character', reply, stage, 'live' if reply else 'unavailable', exchange['model'], exchange['reply_redactions'])
         if next_prompt:
             append_turn('character', next_prompt, following_stage, 'scenario_prompt')
@@ -401,7 +403,7 @@ def normalise_activity2_dialogue(session, activity, entries, client_version):
             option = 'own_response'
             if field == 'disclosure':
                 option = disclosure_stance(quote, conversational=client_version in (
-                    FOLLOWUP_DIALOGUE_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENT_VERSION
+                    FOLLOWUP_DIALOGUE_CLIENT_VERSION, *DIRECT_DIALOGUE_CLIENTS
                 ))
             activity['decisions'].append({
                 'decision_id': f'{turn_id}-D-{field}' if adaptive else turn_id + '-D',
@@ -416,7 +418,7 @@ def verify_exchanges(session, activity, proofs):
     turns = activity['turns']
     conversation = activity['conversation_id']
     if not turns or len(turns) % 2 or len(turns) != len(proofs):
-        raise ValueError('A complete live AI exchange is required for each activity.')
+        raise ValueError(f'A complete live AI exchange is required for Activity {activity["id"]}.')
     previous_reply = None
     for offset in range(0, len(turns), 2):
         prompt, reply = turns[offset:offset + 2]
@@ -752,7 +754,7 @@ def adaptive_activity2_maya_reply(answer, answers, history, *, client_version=AD
     evidence = classify_activity2_message(answer, answers)
     stage = next_dialogue_stage(answers)
     advanced = next_dialogue_stage(answers | evidence) != stage
-    direct = client_version == DIRECT_DIALOGUE_CLIENT_VERSION
+    direct = client_version in DIRECT_DIALOGUE_CLIENTS
     if direct and advanced and '?' not in answer:
         return '', 0, '', evidence
     followup = client_version != ADAPTIVE_DIALOGUE_CLIENT_VERSION and not advanced and not question_only(answer)
@@ -1041,7 +1043,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {'error': 'Refresh and begin the current study before submitting.'})
             try:
                 payload = normalise_payload(body)
-                result = STORE.submit(payload, analysis_enabled=ANALYSIS_ENABLED)
+                # A previously saved session can still retry its Sheets sync.
+                result = STORE.submit(payload, analysis_enabled=ANALYSIS_ENABLED,
+                                      existing_only=not payload['activities'][1]['turns'])
             except ValueError as error:
                 return self.send_json(400, {'error': str(error)})
             excel_saved = None
