@@ -13,7 +13,7 @@ The migration in `migrations/001_component2_research.sql` creates normalized SQL
 | `ai_turns` | one student or AI message, including the exact fictional document context supplied with a prompt | `turn_id`, `conversation_id`, `turn_number` |
 | `task_responses` | one fictional response per activity | `session_code`, `activity_id` |
 | `reflections` | one exact protocol question/answer | `session_code`, `activity_id`, `question_number` |
-| `ai_summaries` | deterministic AI-use observations, phrase-overlap measures, and five OpenAI-generated activity summaries | `session_code`, `activity_id` |
+| `ai_summaries` | descriptive AI-use observations, archived summaries, and the evidence-based draft and reviewed findings for one activity | `session_code`, `activity_id` |
 | `research_coding` | one provisional category suggestion | `coding_id`, `session_code`, `activity_id` |
 | `data_quality` | one missing/simulated/privacy issue | `quality_id`, optional `activity_id` |
 | `review_audit` | one researcher review change | entity type/ID and timestamp |
@@ -56,4 +56,8 @@ The intake flags incomplete sessions, missing prompts/replies/task responses/ref
 
 ## Summary constraints
 
-`research_analysis.py` uses OpenAI through the same server-side connection as chat. It sends the eligible, saved, de-identified synthetic activity: activity metadata, all research-relevant decisions, chronological turns, fictional task response, four reflections, and the deterministic observation. It requires strict JSON, validates cited turn IDs against the database, preserves raw records, and never falls back to a scripted summary. OpenAI produces prompt, output, interaction, observed-AI-use, and assignment-comparison summaries. Generated text is labelled and remains pending researcher review.
+When `MASUL_ANALYSIS_ENABLED=1`, `research_analysis.py` uses the server-side OpenAI connection to analyse each eligible completed synthetic activity separately. The evidence includes the scenario version, saved academic chat turns and follow-up links, saved scenario dialogue, research decisions, the fictional task response and the four reflections. The server screens free text again before processing. Real participant, withdrawn, excluded, incomplete, simulated and privacy-rejected records are ineligible. Generation is off by default.
+
+OpenAI returns separate observed-action and self-report findings, using “Not observed” or “Unclear” where appropriate. The server validates the JSON and checks that every substantive finding cites permitted record IDs from that activity and section. Researchers verify whether the cited records support the findings. Existing phrase-overlap measures and coding suggestions are outside the model input. A failed request leaves the activity available for retry.
+
+Migration `005_evidence_summaries.sql` stores the original model draft and its provenance alongside a separate reviewed version. New drafts are **AI-generated — Pending Researcher Review**. Researchers can approve, edit or reject a draft with a note. Each change creates an audit record and preserves the original draft, archived summaries and source records. `08_AI_Summaries` exports the findings and supporting IDs for Excel and the configured Google Sheets snapshot.

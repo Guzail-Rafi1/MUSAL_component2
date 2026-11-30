@@ -39,14 +39,14 @@ After both reflections, the fictional campus portal accepts the Activity 1 repor
 
 Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. Maya discusses the participant’s advice, disclosure choice and reasoning. Clarification questions keep the conversation open, and reflection becomes available once those three points are covered. Written answers are available in the public preview and when live dialogue is unavailable. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. `03_Decisions` links only stated answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
 
-Research summary generation is disabled by default pending approval. For approved synthetic tests, enable OpenAI summary generation before starting the server:
+Research summary generation is disabled by default. For private synthetic tests with OpenAI configured, enable generation before starting the server.
 
 ```powershell
 $env:MASUL_ANALYSIS_ENABLED='1'
 python run.py
 ```
 
-OpenAI receives only eligible saved, de-identified synthetic activity data for summaries. Summaries cite saved turn IDs and remain **AI-generated / pending researcher review**. If generation fails, the raw records remain intact and the summary stays pending.
+In the Researcher dashboard, select **Run evidence summaries** to process saved activities. The server sends each eligible completed synthetic activity to OpenAI separately. Findings distinguish recorded actions from what participants said in reflections or dialogue. Each substantive finding cites its supporting record IDs and the draft starts as **AI-generated — Pending Researcher Review**. If generation fails, the original record is retained and the analysis can be retried. Real participant records are ineligible for processing in this prototype.
 
 ## Researcher dashboard
 
@@ -54,11 +54,12 @@ Select **Researcher** in the footer. The dashboard provides:
 
 - session/activity completion, prompt, follow-up, real/scripted AI, and review counts;
 - inspection of decisions, individual turns, task responses, exact reflections, summaries, and quality warnings;
-- audited accept/edit/reject controls for provisional research codes;
+- audited approve, edit and reject controls for AI summaries, with links to their supporting records;
+- audited accept, edit and reject controls for provisional research codes;
 - privacy/inclusion review for each anonymous session;
 - complete and review-approved-only Excel exports.
 
-The review-approved export includes only sessions marked `privacy_review_status=approved` and `exclusion_status=included`. Dashboard and export routes require the configured `MASUL_ADMIN_KEY`.
+The review-approved export includes only sessions marked `privacy_review_status=approved` and `exclusion_status=included`. For the new summary fields, it shows only researcher-approved or edited findings. Dashboard and export routes require the configured `MASUL_ADMIN_KEY`.
 
 ## Excel workbook
 
@@ -88,10 +89,10 @@ The workbook maps the requested protocol records as follows:
 | Follow-up prompt/response pairs | `05_Prompt_Response_Pairs` with turn links and pair sequence |
 | How AI output was used | Exact self-report in Reflection Question 2 in `07_Reflections`; copied into the normalized observation for quick review |
 | Fictional submitted response | `06_Task_Responses` as additional instrument data |
-| Every research-relevant selected option | `03_Decisions`; also summarized in sequence in `08_AI_Summaries` |
+| Every research-relevant selected option | `03_Decisions`, with selection metadata also preserved in `08_AI_Summaries` |
 | Four protocol reflections | `07_Reflections`, one exact question and answer per row |
 
-`08_AI_Summaries` also records prompt, response, and follow-up counts; whether the route changed from an initial independent choice to observed chatbot use; and a deterministic comparison between the submitted fictional response and saved AI replies. The comparison is the percentage of submitted-response five-word sequences that also appear verbatim in an AI reply, plus the longest shared phrase. It is **not** an estimate of how much of the assignment was written by AI and must never be interpreted as proof of copying, authorship, understanding, reliance, or misconduct.
+`08_AI_Summaries` has separate columns for OpenAI's observed-action findings, its self-report findings and the researcher's reviewed versions. Each exported finding includes its supporting record IDs. The complete export also retains archived summaries and existing descriptive counts and phrase-overlap metadata. Those metrics remain separate from the evidence supplied to OpenAI. The same summary columns are available in the configured Google Sheets snapshot. [Research data model](RESEARCH_DATA_MODEL.md#summary-constraints)
 
 For a command-line export:
 

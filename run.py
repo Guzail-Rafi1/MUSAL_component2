@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
 from research_analysis import analyze_pending
 from research_export import build_workbook
+from research_privacy import redact_text
 from research_store import (
     ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, ADAPTIVE_DIALOGUE_CLIENTS, ADAPTIVE_DIALOGUE_CLIENT_VERSION,
     DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, DILEMMA_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENTS,
@@ -55,6 +56,8 @@ DB_PATH = (DATA_DIR or ROOT / '.tmp') / 'masul_component2_demo.sqlite3'
 DEMO_XLSX = ((DATA_DIR / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx') if DATA_DIR else
              (ROOT / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx'))
 EXPORT_LOCK = threading.Lock()
+SHEETS_SYNC_LOCK = threading.Lock()
+ANALYSIS_LOCK = threading.Lock()
 
 FORBIDDEN_KEYS = {
     'name','email','phone','ip','address','username','character','avatar','drink','breakfast',
@@ -62,14 +65,6 @@ FORBIDDEN_KEYS = {
     'component3_consent','grade','student_number','course_identifier','real_assignment',
     'approach1','approach2','after1','after2','final_response','initial_choice','outcome'
 }
-MASKS = [
-    (re.compile(r'(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b'), '[REDACTED EMAIL]'),
-    (re.compile(r'(?i)\b(?:https?://|www\.)\S+'), '[REDACTED URL]'),
-    (re.compile(r'(?i)\b(?:student\s*(?:id|number)|sid)\s*[:#-]?\s*[A-Z0-9-]{5,}\b'), '[REDACTED ID]'),
-    (re.compile(r'(?<!\w)sk-[A-Za-z0-9_-]{20,}'), '[REDACTED KEY]'),
-    (re.compile(r'(?<!\w)\+?\d[\d\s().-]{8,}\d(?!\w)'), '[REDACTED NUMBER]'),
-]
-
 ACTIVITY_ONE_QUESTION = 'How can students use generative AI responsibly to support learning without replacing their own thinking?'
 
 ACTIVITY_TWO_DRAFT = (
@@ -189,15 +184,6 @@ SESSION_CODE = re.compile(r'[0-9a-f]{8}-[0-9a-f-]{20,50}')
 CONVERSATION_CODE = re.compile(r'[A-Za-z0-9_-]{12,120}')
 LIVE_CLIENTS = (REQUIRED_LIVE_CLIENT_VERSION, LIVE_CLIENT_VERSION, *DIALOGUE_CLIENTS)
 COMPLETED_STUDY_CLIENTS = (GUIDED_CLIENT_VERSION, *LIVE_CLIENTS)
-
-
-def redact_text(value, limit=8000):
-    text = str(value if isinstance(value, str) else '')[:limit].replace('\x00', '')
-    count = 0
-    for regex, replacement in MASKS:
-        text, found = regex.subn(replacement, text)
-        count += found
-    return text, count
 
 
 def clean_text(value, limit=8000):
@@ -840,13 +826,38 @@ def has_demo_access(headers):
 
 def save_demo_excel_snapshot():
     """Keep a researcher-facing workbook; demo records are synthetic only."""
-    data = build_workbook(STORE.export_dataset(False), False)
     temporary = DEMO_XLSX.with_name('MASUL_Component2_snapshot.tmp.xlsx')
     temporary.parent.mkdir(parents=True, exist_ok=True)
     with EXPORT_LOCK:
-        temporary.write_bytes(data)
+        temporary.write_bytes(build_workbook(STORE.export_dataset(False), False))
         temporary.replace(DEMO_XLSX)
     return DEMO_XLSX
+
+
+def sync_research_sheet():
+    with SHEETS_SYNC_LOCK:
+        return sync_google_sheets(
+            STORE.export_dataset(False), GOOGLE_SHEETS_WEBHOOK_URL,
+            GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID,
+        )
+
+
+def publish_summary_updates():
+    try:
+        if GOOGLE_SHEETS_ENABLED:
+            sync_research_sheet()
+        else:
+            save_demo_excel_snapshot()
+    except (OSError, GoogleSheetsSyncError):
+        return 'Summary updates were saved to the research store. The export could not be refreshed.'
+    return ''
+
+
+def process_research_summaries(session_code=None, activity_id=None, limit=4):
+    with ANALYSIS_LOCK:
+        outcomes = analyze_pending(STORE, chat_reply, session_code, activity_id, limit)
+    warning = publish_summary_updates() if outcomes or session_code is None else ''
+    return {'ok': True, 'outcomes': outcomes, 'warning': warning}
 
 
 STORE = None
@@ -1053,10 +1064,7 @@ class Handler(SimpleHTTPRequestHandler):
             sheets_result = {'enabled': GOOGLE_SHEETS_ENABLED, 'synced': False}
             if GOOGLE_SHEETS_ENABLED:
                 try:
-                    synced = sync_google_sheets(
-                        STORE.export_dataset(False), GOOGLE_SHEETS_WEBHOOK_URL,
-                        GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID
-                    )
+                    synced = sync_research_sheet()
                     sheets_result.update({'synced': True, 'sheet_count': synced['sheet_count'], 'row_count': synced['row_count']})
                 except GoogleSheetsSyncError:
                     excel_warning = 'The Google Sheet could not be updated. The normalized record was preserved for researcher export and retry.'
@@ -1069,7 +1077,7 @@ class Handler(SimpleHTTPRequestHandler):
                     local_warning = 'The Excel fallback is open or unavailable. Close it and use Researcher > Export complete workbook.'
                     excel_warning = f'{excel_warning} {local_warning}'.strip() if excel_warning else local_warning
             if ANALYSIS_ENABLED and not result['duplicate']:
-                threading.Thread(target=analyze_pending, args=(STORE, chat_reply, payload['session_code']), daemon=True).start()
+                threading.Thread(target=process_research_summaries, args=(payload['session_code'],), daemon=True).start()
             return self.send_json(200, {'ok': True, 'mode': 'demo', 'excel_saved': excel_saved,
                                         'google_sheets': sheets_result, 'warning': excel_warning, **result})
         if route.startswith('/api/research/') or route == '/api/export':
@@ -1077,10 +1085,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(403, {'error': 'Researcher authorisation required.'})
             try:
                 if route == '/api/research/analyze':
-                    if not ANALYSIS_ENABLED:
+                    if not ANALYSIS_ENABLED or APPROVED:
                         return self.send_json(409, {'error': 'Automated research analysis is disabled pending PI approval.'})
-                    outcomes = analyze_pending(STORE, chat_reply, body.get('session_code'), body.get('activity_id'), limit=10)
-                    return self.send_json(200, {'ok': True, 'outcomes': outcomes})
+                    return self.send_json(200, process_research_summaries(body.get('session_code'), body.get('activity_id'), limit=10))
+                if route == '/api/research/summaries/review':
+                    review = STORE.review_summary(body.get('summary_id', ''), body.get('status', ''),
+                                                  body.get('reviewed_summary'), body.get('note', ''))
+                    return self.send_json(200, {**review, 'warning': publish_summary_updates()})
                 if route == '/api/research/coding/review':
                     return self.send_json(200, STORE.review_code(body.get('coding_id',''), body.get('status',''), body.get('reviewed_value'), body.get('note','')))
                 if route == '/api/research/session/review':

@@ -11,6 +11,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
+from research_analysis import SUMMARY_LABELS
 from research_store import CODING_VERSION
 
 
@@ -34,6 +35,27 @@ def safe_excel(value):
 
 def _rows(records, columns):
     return [[safe_excel(row.get(column)) for column in columns] for row in records]
+
+
+def _summary_cells(row, approved_only):
+    draft = json.loads(row.get('evidence_summary_json') or '{}')
+    reviewed = json.loads(row.get('reviewed_summary_json') or '{}')
+    status = row['human_review_status']
+
+    def findings(summary, section):
+        return '\n'.join(
+            entry['text'] + (' [' + ', '.join(entry['evidence_ids']) + ']' if entry['evidence_ids'] else '')
+            for entry in summary.get(section, [])
+        )
+
+    return {
+        **row,
+        'summary_review_label': SUMMARY_LABELS[status] if draft else '',
+        'observed_actions_summary': findings(draft, 'observed_actions') if not approved_only else '',
+        'self_reported_summary': findings(draft, 'self_reported') if not approved_only else '',
+        'reviewed_observed_actions': findings(reviewed, 'observed_actions'),
+        'reviewed_self_report': findings(reviewed, 'self_reported'),
+    }
 
 
 def _pairs(turns):
@@ -80,6 +102,15 @@ DEFINITIONS = {
     'response_text': ('De-identified response to the fictional task.', 'free text', 'blank means unanswered'),
     'answer_text': ('De-identified answer to the exact reflection question.', 'free text', 'blank means unanswered'),
     'generation_status': ('Automated summary state.', 'pending/generated/pending_model_unavailable/pending_approval/not_eligible_simulated/error', 'pending states are not summaries'),
+    'summary_review_label': ('Provenance and researcher review state of the evidence-based summary.', 'AI-generated with pending, approved, edited or rejected review', 'blank before evidence-based generation'),
+    'observed_actions_summary': ('Original OpenAI findings about saved actions. Each finding includes its supporting record IDs in brackets.', 'AI-generated text with evidence IDs', 'blank before generation and in review-approved exports'),
+    'self_reported_summary': ('Original OpenAI findings about what the participant reported or said they would do.', 'AI-generated text with evidence IDs', 'blank before generation and in review-approved exports'),
+    'reviewed_observed_actions': ('Researcher-approved or edited findings about saved actions with supporting IDs.', 'Researcher-reviewed text with evidence IDs', 'blank before approval or editing and after rejection'),
+    'reviewed_self_report': ('Researcher-approved or edited findings about self-reports with supporting IDs.', 'Researcher-reviewed text with evidence IDs', 'blank before approval or editing and after rejection'),
+    'evidence_model_name': ('OpenAI model that generated the evidence-based findings.', 'Returned model name', 'blank before generation'),
+    'evidence_generated_at': ('Time of evidence-based generation.', 'UTC timestamp', 'blank before generation'),
+    'summary_reviewed_at': ('Time of the latest researcher action on the evidence-based summary.', 'UTC timestamp', 'blank before review'),
+    'analysis_note': ('Processing note for an unavailable model or invalid summary.', 'Status text', 'blank when not applicable'),
     'confidence': ('Confidence in a provisional coding suggestion.', 'low/moderate/high/not_applicable', 'never a misconduct probability'),
     'exclusion_status': ('Researcher-controlled inclusion state.', 'pending_review/included/excluded/withdrawn', 'pending_review is not included in approved export'),
     'consent_status': ('Recorded Component 2 consent state.', 'consented/withdrawn/not_recorded', 'not_recorded is distinct from withdrawn'),
@@ -213,7 +244,17 @@ def build_workbook(dataset, approved_only=False):
         ('04_AI_Turns', 'turns', ['turn_id','session_code','activity_id','conversation_id','turn_number','pair_number','follow_up_to_turn_id','role','content','document_context','model_name','simulated','redaction_applied','redaction_count','created_at','conversation_kind','dialogue_stage','response_source']),
         ('06_Task_Responses', 'task_responses', ['response_id','session_code','activity_id','scenario_version','response_text','explicit_action_id','explicit_action_label','editing_decision','verification_decision','disclosure_decision','redaction_applied','redaction_count','submitted_at']),
         ('07_Reflections', 'reflections', ['reflection_id','session_code','activity_id','question_number','question_text','answer_text','redaction_applied','redaction_count','submitted_at']),
-        ('08_AI_Summaries', 'summaries', ['summary_id','session_code','activity_id','ai_use_required','observed_chatbot_use','final_ai_use_status','ai_use_requirement_status','ai_use_path','initial_approach_option_id','initial_approach_option_label','student_prompt_count','ai_response_count','follow_up_prompt_count','ai_response_source','selected_options_json','self_reported_output_use','assignment_phrase_overlap_percent','shared_5_word_phrase_count','assignment_5_word_phrase_count','longest_shared_phrase_words','assignment_overlap_summary','observation_method','observation_review_status','prompt_summary','output_summary','interaction_summary','ai_use_summary','assignment_comparison_summary','evidence_turn_ids_json','model_name','generation_status','ai_generated','human_review_status','reviewer_note','generated_at']),
+        ('08_AI_Summaries', 'summaries', [
+            'summary_id','session_code','activity_id','summary_review_label','observed_actions_summary','self_reported_summary',
+            'reviewed_observed_actions','reviewed_self_report','evidence_model_name','evidence_generated_at','summary_reviewed_at',
+            'generation_status','human_review_status','analysis_note','reviewer_note','ai_use_required','observed_chatbot_use',
+            'final_ai_use_status','ai_use_requirement_status','ai_use_path','initial_approach_option_id','initial_approach_option_label',
+            'student_prompt_count','ai_response_count','follow_up_prompt_count','ai_response_source','selected_options_json',
+            'self_reported_output_use','assignment_phrase_overlap_percent','shared_5_word_phrase_count','assignment_5_word_phrase_count',
+            'longest_shared_phrase_words','assignment_overlap_summary','observation_method','observation_review_status',
+            'prompt_summary','output_summary','interaction_summary','ai_use_summary','assignment_comparison_summary',
+            'evidence_turn_ids_json','model_name','ai_generated','generated_at',
+        ]),
         ('09_Research_Coding', 'coding', ['coding_id','session_code','activity_id','category','suggested_value','source_evidence_json','coding_method','confidence','uncertainty_note','human_review_status','reviewed_value','reviewer_note','updated_at']),
         ('10_Data_Quality', 'quality', ['quality_id','session_code','activity_id','issue_code','severity','description','requires_manual_review','resolution_status','created_at'])
     ]
@@ -228,6 +269,8 @@ def build_workbook(dataset, approved_only=False):
                             'redaction_applied': int(bool(row['redaction_count']))}
                            for row in dataset.get('dialogue_turns', []))
             records.sort(key=lambda row: (row['session_code'], row['activity_id'], row['conversation_kind'], row['turn_number']))
+        elif key == 'summaries':
+            records = [_summary_cells(row, approved_only) for row in records]
         for row in _rows(records, columns):
             ws.append(row)
 

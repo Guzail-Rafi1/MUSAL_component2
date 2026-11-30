@@ -49,7 +49,7 @@ class Component2ResearchTests(unittest.TestCase):
             turns = connection.execute("SELECT turn_number,role FROM ai_turns WHERE conversation_id='C2A1_SYNTHETIC_REAL_001' ORDER BY turn_number").fetchall()
             self.assertEqual([tuple(row) for row in turns], [(1,'student'),(2,'ai'),(3,'student'),(4,'ai')])
             self.assertIn('separating explanation', connection.execute("SELECT document_context FROM ai_turns WHERE turn_id='C2A1_SYNTHETIC_REAL_001-T1'").fetchone()[0])
-            self.assertEqual([row[0] for row in connection.execute('SELECT version FROM schema_migrations ORDER BY version')], [1, 2, 3, 4])
+            self.assertEqual([row[0] for row in connection.execute('SELECT version FROM schema_migrations ORDER BY version')], [1, 2, 3, 4, 5])
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM data_quality WHERE issue_code='incomplete_session'").fetchone()[0], 2)
 
     def test_exact_four_reflections_per_completed_activity(self):
@@ -237,6 +237,8 @@ class Component2ResearchTests(unittest.TestCase):
                 with patch.object(run.time, 'time', return_value=run.time.time() + run.DEMO_ACCESS_SECONDS + 1):
                     self.assertEqual(request('POST', '/api/maya', cookie=demo_cookie)[0], 403)
                 self.assertEqual(request('GET', '/api/research/overview', cookie=demo_cookie)[0], 403)
+                self.assertEqual(request('POST', '/api/research/analyze', cookie=demo_cookie, data={})[0], 403)
+                self.assertEqual(request('POST', '/api/research/summaries/review', cookie=demo_cookie, data={})[0], 403)
                 self.assertIs(json.loads(request('GET', '/api/status', cookie=demo_cookie)[1])['demo_access'], True)
                 phone = {'scene': 'phone', 'message': 'All good?', 'history': [
                     {'role': 'user', 'content': 'test@example.test sk-proj-fictitious-unusable-test-token'}
@@ -395,6 +397,9 @@ class Component2ResearchTests(unittest.TestCase):
         choice = next(row for row in detail['decisions'] if row['decision_type'] == 'stated_disclosure')
         self.assertEqual((choice['selected_option_id'], choice['selected_option_label']), ('yes', 'yup'))
         self.assertTrue(all(turn['content'] for turn in detail['dialogue_turns']))
+        analysis_input = self.store.analysis_input(record['session_code'], 2)
+        self.assertEqual([turn['turn_id'] for turn in analysis_input['dialogue_turns']],
+                         [turn['turn_id'] for turn in detail['dialogue_turns']])
         question = next(turn for turn in detail['dialogue_turns'] if turn['content'] == 'is that even allowed?')
         self.assertFalse(any(row['source_turn_id'] == question['turn_id'] for row in detail['decisions']))
         self.assertEqual({row['decision_type'] for row in detail['decisions'] if row['self_reported']},
@@ -630,40 +635,134 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertGreaterEqual(summary['longest_shared_phrase_words'], 5)
         self.assertIn('not proof of copying', summary['assignment_overlap_summary'])
         analysis_input = self.store.analysis_input(record['session_code'], 1)
-        self.assertEqual(analysis_input['normalized_observation']['ai_use_path'], 'initial_independent_then_chatbot')
+        self.assertNotIn('normalized_observation', analysis_input)
         self.assertEqual(len(analysis_input['decisions']), 1)
         self.assertEqual(len(analysis_input['turns']), 4)
         self.assertEqual(len(analysis_input['reflections']), 4)
 
     def test_openai_summary_preserves_evidence_and_excludes_ineligible_sessions(self):
         self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
-        valid = {
-            'prompt_summary':'The student requested an explanation and then a plan.',
-            'output_summary':'The AI supplied an explanation and a three-part structure.',
-            'interaction_summary':'The saved sequence contains a follow-up request; completed checking is unclear.',
-            'ai_use_summary':'Two saved prompts establish observed chatbot use; the selected options and self-report remain separate evidence.',
-            'assignment_comparison_summary':'The deterministic phrase measure is descriptive and does not establish authorship.',
-            'evidence_turn_ids':['C2A1_SYNTHETIC_REAL_001-T1','C2A1_SYNTHETIC_REAL_001-T3']
-        }
-        with patch.object(run, 'chat_reply', return_value=(json.dumps(valid), run.OPENAI_MODEL)) as generate:
-            outcomes = research_analysis.analyze_pending(self.store, generate, self.fixtures[0]['session_code'], 1)
-        self.assertIs(generate.call_args.kwargs['json_mode'], True)
-        self.assertEqual(outcomes[0]['status'], 'generated')
-        detail = self.store.session_detail(self.fixtures[0]['session_code'])
-        summary = next(item for item in detail['summaries'] if item['activity_id'] == 1)
-        self.assertEqual(summary['human_review_status'], 'pending')
-        self.assertEqual(summary['model_name'], run.OPENAI_MODEL)
-        invalid = dict(valid, evidence_turn_ids=['FABRICATED-TURN'])
-        with self.assertRaises(ValueError):
-            research_analysis.validate_summary(invalid, {'C2A1_SYNTHETIC_REAL_001-T1'})
-
         session_code = self.fixtures[0]['session_code']
         with self.store.connect() as connection:
-            connection.execute("UPDATE sessions SET mode='live', synthetic=0 WHERE session_code=?", (session_code,))
-            connection.commit()
+            connection.execute("UPDATE ai_summaries SET prompt_summary='Archived text', model_name='archived-model', "
+                               "generation_status='generated' WHERE session_code=? AND activity_id=1", (session_code,))
+        before = self.store.session_detail(session_code)
+
+        def generate_summary(messages, **kwargs):
+            payload = json.loads(messages[-1]['content'])
+            record = payload['activity_record']
+            aid = record['activity']['activity_id']
+            self.assertEqual(len(record['reflections']), 4)
+            self.assertEqual(len(record['turns']), 4 if aid == 1 else 2)
+            self.assertEqual(record['turns'][1]['follow_up_to_turn_id'], record['turns'][0]['turn_id'])
+            self.assertTrue(all(f'A{aid}' in turn['turn_id'] for turn in record['turns']))
+            self.assertTrue(record['decisions'])
+            self.assertTrue(record['task_response']['response_text'])
+            self.assertNotIn('normalized_observation', record)
+            result = {
+                'observed_actions': [{'text': 'The participant sent a question and received a reply.',
+                                      'evidence_ids': [turn['turn_id'] for turn in record['turns'][:2]]}],
+                'self_reported': [{'text': 'The participant described how they would handle the output.',
+                                   'evidence_ids': [record['reflections'][1]['reflection_id']]}],
+            }
+            return json.dumps(result), run.OPENAI_MODEL
+
+        with patch.object(run, 'chat_reply', side_effect=generate_summary) as generate:
+            outcomes = research_analysis.analyze_pending(self.store, generate, session_code)
+        self.assertIs(generate.call_args.kwargs['json_mode'], True)
+        self.assertEqual([(row['activity_id'], row['status']) for row in outcomes], [(1, 'generated'), (2, 'generated')])
+        detail = self.store.session_detail(session_code)
+        for field in ('turns', 'decisions', 'task_responses', 'reflections'):
+            self.assertEqual(detail[field], before[field])
+        summary = detail['summaries'][0]
+        self.assertEqual(summary['human_review_status'], 'pending')
+        self.assertEqual(summary['evidence_model_name'], run.OPENAI_MODEL)
+        self.assertEqual((summary['prompt_summary'], summary['model_name']), ('Archived text', 'archived-model'))
+        draft = json.loads(summary['evidence_summary_json'])
+        for bogus_id in ('FABRICATED-TURN', detail['turns'][-1]['turn_id'], detail['reflections'][0]['reflection_id']):
+            invalid = {**draft, 'observed_actions': [{'text': 'Unsupported claim.', 'evidence_ids': [bogus_id]}]}
+            with self.assertRaisesRegex(ValueError, 'outside its activity or evidence section'):
+                self.store.review_summary(summary['summary_id'], 'edited', invalid)
+
+        summary_id = summary['summary_id']
+        self.store.review_summary(summary_id, 'approved', None, 'Checked against the record.')
+        self.assertEqual(json.loads(self.store.session_detail(session_code)['summaries'][0]['reviewed_summary_json']), draft)
+        edited = {**draft, 'observed_actions': [{'text': 'The participant received a reply.',
+                                               'evidence_ids': [detail['turns'][1]['turn_id']]}]}
+        self.store.review_summary(summary_id, 'edited', edited)
+        tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
+        summaries = tables['08_AI_Summaries']
+        row = dict(zip(summaries[0], summaries[1]))
+        self.assertEqual(row['summary_review_label'], 'AI-generated — Researcher Edited')
+        self.assertIn(detail['turns'][1]['turn_id'], row['reviewed_observed_actions'])
+        self.assertIn(detail['reflections'][1]['reflection_id'], row['self_reported_summary'])
+        self.store.review_session(session_code, 'approved', 'included')
+        workbook = load_workbook(io.BytesIO(build_workbook(self.store.export_dataset(True), True)), read_only=True)
+        header, edited_row, pending_row = workbook['08_AI_Summaries'].values
+        workbook.close()
+        edited_record, pending_record = dict(zip(header, edited_row)), dict(zip(header, pending_row))
+        self.assertFalse(edited_record['observed_actions_summary'])
+        self.assertIn(detail['turns'][1]['turn_id'], edited_record['reviewed_observed_actions'])
+        self.assertFalse(pending_record['reviewed_observed_actions'])
+        self.store.review_summary(summary_id, 'rejected', None)
+        updated = self.store.session_detail(session_code)['summaries'][0]
+        self.assertEqual(updated['human_review_status'], 'rejected')
+        self.assertIsNone(updated['reviewed_summary_json'])
+        self.assertEqual(json.loads(updated['evidence_summary_json']), draft)
+        with self.store.connect() as connection:
+            audit = connection.execute("SELECT action FROM review_audit WHERE entity_type='ai_summary' ORDER BY rowid").fetchall()
+            self.assertEqual([row['action'] for row in audit], ['approved', 'edited', 'rejected'])
+
+        other = json.loads(json.dumps(self.fixtures[0]))
+        other['session_code'] = str(uuid.uuid4())
+        for activity in other['activities']:
+            activity['conversation_id'] += '_INELIGIBLE'
+            activity['decisions'] = []
+            activity['turns'] = []
+        self.store.submit(run.normalise_payload({**other, 'client_version': run.LIVE_CLIENT_VERSION}))
+        with self.store.connect() as connection:
+            connection.execute("UPDATE sessions SET mode='live', synthetic=0 WHERE session_code=?", (other['session_code'],))
         with patch.object(run, 'chat_reply') as generate:
-            self.assertEqual(research_analysis.analyze_pending(self.store, generate, session_code, 2), [])
+            self.assertEqual(research_analysis.analyze_pending(self.store, generate, other['session_code']), [])
             generate.assert_not_called()
+
+    def test_completed_activity_without_chat_can_report_missing_evidence(self):
+        record = json.loads(json.dumps(self.fixtures[0]))
+        record['client_version'] = run.LIVE_CLIENT_VERSION
+        record['activities'][0]['turns'] = []
+        record['activities'][1]['turns'] = []
+        self.store.submit(run.normalise_payload(record), analysis_enabled=True)
+        activity = self.store.analysis_input(record['session_code'], 1)['activity']
+        result = {
+            'observed_actions': [{'text': 'Academic AI chat was Not observed.', 'evidence_ids': [activity['activity_pk']]}],
+            'self_reported': [{'text': 'Unclear', 'evidence_ids': []}],
+        }
+        with patch.object(run, 'chat_reply', return_value=(json.dumps(result), run.OPENAI_MODEL)) as generate:
+            outcomes = research_analysis.analyze_pending(self.store, generate, record['session_code'], 1)
+        sent = json.loads(generate.call_args.args[0][-1]['content'])
+        self.assertEqual(sent['activity_record']['turns'], [])
+        self.assertEqual(outcomes[0]['status'], 'generated')
+        tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
+        summaries = tables['08_AI_Summaries']
+        row = dict(zip(summaries[0], summaries[1]))
+        self.assertEqual(row['summary_review_label'], 'AI-generated — Pending Researcher Review')
+        self.assertIn('Not observed', row['observed_actions_summary'])
+        self.assertEqual(row['self_reported_summary'], 'Unclear')
+
+    def test_openai_summary_with_invalid_evidence_can_be_retried(self):
+        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
+        session_code = self.fixtures[0]['session_code']
+        sample = {
+            'observed_actions': [{'text': 'The participant sent a prompt.', 'evidence_ids': ['absent-turn']}],
+            'self_reported': [{'text': 'Unclear', 'evidence_ids': []}],
+        }
+        with patch.object(run, 'chat_reply', return_value=(json.dumps(sample), run.OPENAI_MODEL)) as generate:
+            outcomes = research_analysis.analyze_pending(self.store, generate, session_code, 1)
+        self.assertEqual(outcomes[0]['status'], 'error')
+        row = self.store.session_detail(session_code)['summaries'][0]
+        self.assertIsNone(row['evidence_summary_json'])
+        self.assertIn('Retry analysis.', row['analysis_note'])
+        self.assertEqual(len(self.store.pending_analysis(session_code, 1)), 1)
 
     def test_openai_unavailable_keeps_raw_data_and_marks_pending(self):
         self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
@@ -672,7 +771,7 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(outcomes[0]['status'], 'pending_model_unavailable')
         detail = self.store.session_detail(self.fixtures[0]['session_code'])
         self.assertEqual(len([turn for turn in detail['turns'] if turn['activity_id'] == 2]), 2)
-        self.assertEqual(next(row for row in detail['summaries'] if row['activity_id'] == 2)['prompt_summary'], None)
+        self.assertIsNone(next(row for row in detail['summaries'] if row['activity_id'] == 2)['evidence_summary_json'])
 
     def test_human_review_controls_approved_export(self):
         self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=False)
