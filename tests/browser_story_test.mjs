@@ -143,7 +143,7 @@ async function workspace(id, index) {
   const usesChat = index === 0;
   const initialTab = id === 1 ? 'brief' : 'chat';
   const advice = ADVICE[index % ADVICE.length];
-  const disclosure = index === 0 ? 'so then i wouldnt mention' : 'I am unsure.';
+  const disclosure = index === 0 ? 'nop' : 'I am unsure.';
   const reason = [
     'cause she might consider that as cheating idk',
     'because I would want the lecturer to know which parts came from AI.',
@@ -350,7 +350,7 @@ async function workspace(id, index) {
       await sendMaya(disclosure);
       assert.equal(await reflectionLocked(), true);
       assert.equal(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child p').textContent"),
-        'Why or why not?');
+        index === 0 ? 'Why not?' : 'Why?');
       await sendMaya(reason);
     }
     assert.equal(await reflectionLocked(), false);

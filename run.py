@@ -119,23 +119,19 @@ ACTIVITY2_DIALOGUE = {
                 'The answer looks convincing, but I’m unsure whether the references are real and whether submitting the answer would be acceptable.'),
     'advice': 'Can you explain what I should do?',
     'disclosure': 'Would you acknowledge or disclose AI use in this situation?',
-    'why_yes': 'Why would you acknowledge or disclose it?',
-    'why_no': 'Why wouldn’t you acknowledge or disclose it?',
-    'why_unclear': 'What makes you say that?',
 }
 ACTIVITY2_INVESTIGATION = {
     'opening': 'I used AI to write this answer, but I’m not sure whether the references are real or if I should submit it.',
     'request': 'Can you use AI to look into it before telling me what you think?',
     'advice': 'Okay, so what do you think I should do with this answer?',
     'disclosure': 'Would you acknowledge or disclose that AI was used?',
-    'why': 'Why or why not?',
 }
 ACTIVITY2_DILEMMA = {
     'opening': ('Finally, I’m done too! But honestly, I asked AI to write most of this answer. It looks really good, '
                 'but I’m not sure if those references are real. And I don’t know whether submitting it like this would be okay.'),
     'request': 'What do you think I should do?',
     'advice': 'So, what would you do if you were me?',
-    'disclosure': 'Would you tell the lecturer that AI was used? Why or why not?',
+    'disclosure': 'Would you tell the lecturer that AI was used? What would be your reason?',
 }
 ACTIVITY2_PROMPTS = {
     DIALOGUE_CLIENT_VERSION: ACTIVITY2_DIALOGUE,
@@ -151,8 +147,9 @@ ACTIVITY2_STAGES = ('advice', 'disclosure', 'disclosure_reason')
 ACTIVITY2_WRITTEN_QUESTIONS = {
     'advice': ACTIVITY2_DILEMMA['advice'],
     'disclosure': 'Would you tell the lecturer that AI was used?',
-    'disclosure_reason': 'Why or why not?',
+    'disclosure_reason': 'Why?',
 }
+ACTIVITY2_NEGATIVE_REASON_QUESTION = 'Why not?'
 ACTIVITY2_CLARIFICATIONS = {
     'advice': 'What would you do with the draft in this situation?',
     'disclosure': 'What would you say to the lecturer about the AI use?',
@@ -164,9 +161,16 @@ QUESTION_START = re.compile(
     r'(?:i|you|we|she|he|they|it|this|that|the|my)\b)', re.I
 )
 DISCLOSURE_START = re.compile(
-    r"^(?:(?P<yes>yes|yeah|yep|yup|sure)|(?P<no>no|nope|nah)|maybe|"
+    r"^(?:(?P<yes>yes|yeah|yep|yup|sure)|(?P<no>no|nop|nope|nah)|maybe|"
     r"(?:i(?:['’]m| am) )?(?:unsure|not sure)|i (?:don't|don’t|do not) know)\b",
     re.I
+)
+NEGATIVE_DISCLOSURE = re.compile(
+    r"^\s*(?:(?:so(?: then)?|then|well)[,\s]+)?(?:"
+    r"no(?=\s*$|[,.!?]|\s+(?:i|because)\b)|(?:nop|nope|nah|probably not|not really)\b|"
+    r"(?:i\s+)?(?:wouldn['’]?t|won['’]?t|would not|will not)"
+    r"(?=\s*$|[,.!?]|\s+(?:say|tell|mention|disclose|acknowledge|because)\b)|"
+    r"i(?:['’]d| would) rather not\b|i don['’]?t think (?:so|i would)\b)", re.I
 )
 REASON_START = re.compile(r"^(?:because|['’]?cause|since|so that)\s+\w", re.I)
 PERMISSION_QUESTION = re.compile(
@@ -231,20 +235,22 @@ def disclosure_stance(text, *, conversational=False):
             return choice.lastgroup
     if re.match(r"^\s*(?:yes(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:would|will) (?:acknowledge|disclose|tell the lecturer)\b)", text, re.I):
         return 'yes'
-    if re.match(r"^\s*(?:no(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:wouldn['’]t|won['’]t|would not|will not)\b)", text, re.I):
+    if NEGATIVE_DISCLOSURE.match(text):
         return 'no'
     return 'unclear'
 
 
+def disclosure_reason_question(answer):
+    if NEGATIVE_DISCLOSURE.match(answer):
+        return ACTIVITY2_NEGATIVE_REASON_QUESTION
+    return ACTIVITY2_WRITTEN_QUESTIONS['disclosure_reason']
+
+
 def activity2_next_prompt(step, answer, client_version=DIALOGUE_CLIENT_VERSION):
-    if client_version == DILEMMA_CLIENT_VERSION:
-        return ACTIVITY2_DILEMMA['disclosure'] if step == 1 else ''
-    if client_version == INVESTIGATION_CLIENT_VERSION:
-        return {1: ACTIVITY2_INVESTIGATION['disclosure'], 2: ACTIVITY2_INVESTIGATION['why']}.get(step, '')
     if step == 1:
-        return ACTIVITY2_DIALOGUE['disclosure']
-    if step == 2:
-        return ACTIVITY2_DIALOGUE[f'why_{disclosure_stance(answer)}']
+        return ACTIVITY2_PROMPTS[client_version]['disclosure']
+    if step == 2 and client_version != DILEMMA_CLIENT_VERSION:
+        return disclosure_reason_question(answer)
     return ''
 
 
@@ -294,7 +300,8 @@ def adaptive_next_prompt(stage_before, answers, answer, reply, client_version):
         return ACTIVITY2_CLARIFICATIONS[stage]
     if reply and stage_before == 'advice' and stage == 'disclosure':
         return ACTIVITY2_DILEMMA['disclosure']
-    question = ACTIVITY2_WRITTEN_QUESTIONS[stage]
+    question = (disclosure_reason_question(answers['disclosure']) if stage == 'disclosure_reason'
+                else ACTIVITY2_WRITTEN_QUESTIONS[stage])
     if not reply and is_permission_question(answer, client_version):
         return 'The assignment rules are unknown. Disclosure means telling the lecturer that AI was used. ' + question
     return question
@@ -887,7 +894,9 @@ class Handler(SimpleHTTPRequestHandler):
                                         'activity2_investigation': {**ACTIVITY2_INVESTIGATION, 'max_replies': ACTIVITY2_MAX_REPLIES},
                                         'activity2_dilemma': {
                                             **ACTIVITY2_DILEMMA, 'max_replies': ACTIVITY2_DILEMMA_REPLIES,
-                                            'written_questions': ACTIVITY2_WRITTEN_QUESTIONS},
+                                            'written_questions': ACTIVITY2_WRITTEN_QUESTIONS,
+                                            'negative_disclosure_pattern': NEGATIVE_DISCLOSURE.pattern,
+                                            'negative_reason_question': ACTIVITY2_NEGATIVE_REASON_QUESTION},
                                         'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': False,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):

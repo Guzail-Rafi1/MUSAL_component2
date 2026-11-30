@@ -373,7 +373,7 @@ class Component2ResearchTests(unittest.TestCase):
             run.normalise_payload(record)
         evidence, prompt = send('yup', [])
         self.assertEqual(evidence, {'disclosure': 'yup'})
-        self.assertEqual(prompt, 'Why or why not?')
+        self.assertEqual(prompt, 'Why?')
         self.assertEqual(activity['dialogue'][-1]['reply'], '')
         with self.assertRaisesRegex(ValueError, 'before submitting'):
             run.normalise_payload(record)
@@ -426,11 +426,25 @@ class Component2ResearchTests(unittest.TestCase):
                     run.chat_reply([], 96, .5)
                 upstream.assert_not_called()
 
-    def test_activity2_asks_a_neutral_follow_up_to_an_unclear_disclosure_reply(self):
-        self.assertEqual(run.activity2_next_prompt(2, 'No idea yet.'), run.ACTIVITY2_DIALOGUE['why_unclear'])
-        self.assertEqual(run.activity2_next_prompt(2, 'Yes, I would.'), run.ACTIVITY2_DIALOGUE['why_yes'])
-        self.assertEqual(run.activity2_next_prompt(2, 'No, I would not.'), run.ACTIVITY2_DIALOGUE['why_no'])
-        self.assertEqual(run.activity2_next_prompt(2, 'No.', run.INVESTIGATION_CLIENT_VERSION), 'Why or why not?')
+    def test_activity2_asks_why_not_only_for_negative_disclosure_answers(self):
+        cases = [
+            ('nop', 'Why not?'),
+            ('No, I would not.', 'Why not?'),
+            ('so then i wouldnt mention', 'Why not?'),
+            ('Yes, I would.', 'Why?'),
+            ('No idea yet.', 'Why?'),
+            ('I wouldn’t hide it.', 'Why?'),
+        ]
+        for answer, expected in cases:
+            with self.subTest(answer=answer):
+                answers = {'advice': 'Keep the draft.', 'disclosure': answer}
+                self.assertEqual(run.adaptive_next_prompt('disclosure', answers, answer, '',
+                                                         run.DIRECT_DIALOGUE_CLIENT_VERSION), expected)
+                self.assertEqual(run.activity2_next_prompt(2, answer, run.INVESTIGATION_CLIENT_VERSION), expected)
+        with patch.object(run, 'chat_reply') as model:
+            self.assertEqual(run.classify_activity2_message('nop', {'advice': 'Keep the draft.'}),
+                             {'disclosure': 'nop'})
+            model.assert_not_called()
 
     def test_live_client_rejects_fabricated_or_changed_turns(self):
         record = json.loads(json.dumps(self.fixtures[0]))

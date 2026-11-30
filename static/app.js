@@ -617,6 +617,14 @@ function setupActivity2Dialogue(root, signal) {
   renderActivity2Dialogue(activity, root);
 }
 
+function activity2WrittenQuestion(stage, answers) {
+  const prompts = state.status.activity2_dilemma;
+  if (stage === 'disclosure_reason' && new RegExp(prompts.negative_disclosure_pattern, 'i').test(answers.disclosure)) {
+    return prompts.negative_reason_question;
+  }
+  return prompts.written_questions[stage] || '';
+}
+
 function renderActivity2Dialogue(activity, root, pending = '') {
   const log = $('#activity2DialogueLog', root);
   const prompts = state.status.activity2_dilemma;
@@ -641,7 +649,7 @@ function renderActivity2Dialogue(activity, root, pending = '') {
   $('#acceptActivity2Dialogue', root).disabled = Boolean(stage);
   $('#activity2WrittenMode', root).hidden = !stage || written || !activity.dialogueUnavailable;
   const writtenPrompt = $('#activity2WrittenPrompt', root);
-  const question = prompts.written_questions[stage];
+  const question = written ? activity2WrittenQuestion(stage, answers) : '';
   writtenPrompt.hidden = !stage || !written || question === (activity.dialogue.at(-1)?.next_prompt ?? prompts.advice);
   writtenPrompt.textContent = writtenPrompt.hidden ? '' : question;
 }
@@ -671,8 +679,9 @@ async function sendActivity2Dialogue(activity, root, signal) {
     if (preview) {
       const answers = activity2DialogueAnswers(activity);
       const stage = ACTIVITY2_DIALOGUE_FIELDS.find((field) => !answers[field]);
-      const next = ACTIVITY2_DIALOGUE_FIELDS.find((field) => field !== stage && !answers[field]);
-      result = {answer, reply: '', evidence: {[stage]: answer}, next_prompt: state.status.activity2_dilemma.written_questions[next] || ''};
+      answers[stage] = answer;
+      const next = ACTIVITY2_DIALOGUE_FIELDS.find((field) => !answers[field]);
+      result = {answer, reply: '', evidence: {[stage]: answer}, next_prompt: activity2WrittenQuestion(next, answers)};
     } else {
       const history = activity.dialogue.map(({next_prompt, ...exchange}) => exchange);
       const response = await fetch('/api/activity2/maya', {
