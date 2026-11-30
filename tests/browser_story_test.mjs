@@ -421,10 +421,18 @@ async function finishStory(index) {
   if (index === 2) await command('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
   await click('#openEndingPortal');
   await screen('ENDING_PORTAL');
+  assert.equal(await evaluate("document.activeElement.id"), 'sceneTitle');
+  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Assignment submission');
+  assert.ok(await evaluate(`(() => {
+    const files = document.querySelector('.workspace-report').getBoundingClientRect();
+    const portal = document.querySelector('.submission-portal').getBoundingClientRect();
+    return portal.right <= innerWidth && (${index === 0} ? files.right < portal.left : files.bottom < portal.top);
+  })()`), 'File and portal windows fit side by side on desktop and stack on mobile');
   assert.equal(await evaluate("document.querySelector('#ENDING_PORTAL input[type=file]')"), null);
   assert.equal(await evaluate("document.querySelector('#submitAssignment').disabled"), true);
   assert.match(await evaluate("document.querySelector('.portal-report-preview').textContent"), /Fictional work for activity 1/);
   if (index === 0) {
+    await capture('ending-portal-desktop');
     assert.equal(await evaluate(`(() => {
       const zone = document.querySelector('#endingDropzone');
       const dataTransfer = new DataTransfer();
@@ -441,12 +449,13 @@ async function finishStory(index) {
       zone.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles: true, cancelable: true}));
       report.dispatchEvent(new DragEvent('dragend', {dataTransfer, bubbles: true}));
     })()`);
-    await capture('ending-portal-desktop');
+    await capture('ending-portal-desktop-attached');
   } else {
     await click(index === 1 ? '#endingDropzone' : '#workspaceReport');
     if (index === 1) await capture('ending-portal-mobile');
   }
   assert.equal(await evaluate("document.querySelector('#endingDropzone').getAttribute('aria-pressed')"), 'true');
+  assert.equal(await evaluate("document.querySelector('#dropzoneTitle').textContent"), 'Report attached');
   await click('#submitAssignment');
   assert.equal(await evaluate("document.querySelector('#fictionalUpload').hidden"), false);
   await screen('ENDING_SUCCESS');

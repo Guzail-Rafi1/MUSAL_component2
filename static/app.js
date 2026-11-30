@@ -181,7 +181,7 @@ function renderBody(scene) {
       return `<div class="ending-film-dialogue">${endingDialogue('We’re done! Have you submitted your assignment yet?', 'Not yet. I’m doing it now!')}
         ${button('Open submission portal →', 'openEndingPortal')}</div>`;
     case 'ending-portal':
-      return submissionPortalMarkup();
+      return submissionPortalMarkup(scene.title);
     case 'ending-success':
       return `<div class="ending-film-dialogue">${endingDialogue('WAIT, IT WENT THROUGH?!', 'YES! Finally!')}
         ${button('See your results →', 'showEndingResults')}</div>`;
@@ -201,38 +201,57 @@ function endingDialogue(maya, student) {
   </div>`;
 }
 
-function submissionPortalMarkup() {
+function submissionPortalMarkup(title) {
   const report = state.activities[0].task_response;
   const reportWords = report.match(/\S+/g)?.length || 0;
-  return `<section class="submission-portal" aria-label="Fictional university submission portal">
-    <header class="portal-header">
-      <p><strong>Campus Portal</strong><span>Assignments / AI and Learning</span></p>
-      <span class="portal-due">Due <time datetime="23:59">11:59 PM</time> · Story time</span>
-    </header>
-    <div class="portal-files">
-      <div class="workspace-report">
-        <p class="kicker">Your workspace</p>
-        <button type="button" id="workspaceReport" class="report-file" draggable="true" aria-pressed="false">
-          <span class="report-symbol" aria-hidden="true">▤</span>
-          <span><strong>AI and Learning.docx</strong><small>Activity 1 · ${reportWords} ${reportWords === 1 ? 'word' : 'words'}</small></span>
-        </button>
-        <details><summary>View saved report</summary><p class="portal-report-preview">${html(report)}</p></details>
-      </div>
-      <button type="button" id="endingDropzone" class="portal-dropzone" aria-pressed="false">
-        <span class="portal-upload-icon" aria-hidden="true">↑</span>
-        <strong id="dropzoneTitle">Drag your report here</strong>
-        <span id="dropzoneHint">Or select the saved report</span>
-      </button>
+  return `<div class="campus-desktop">
+    <div class="desktop-windows">
+      <section class="desktop-window workspace-report" aria-labelledby="assignmentFilesTitle">
+        <header class="desktop-window-bar">
+          <span class="desktop-folder" aria-hidden="true"></span>
+          <h2 id="assignmentFilesTitle">Assignment files</h2>
+        </header>
+        <div class="desktop-file-path">Workspace <span aria-hidden="true">›</span> Assignments</div>
+        <div class="report-drawer">
+          <button type="button" id="workspaceReport" class="report-file" draggable="true" aria-pressed="false">
+            <span class="report-symbol" aria-hidden="true"></span>
+            <span><strong>AI and Learning.docx</strong><small>Activity 1 · ${reportWords} ${reportWords === 1 ? 'word' : 'words'}</small></span>
+          </button>
+          <details><summary>View saved report</summary><p class="portal-report-preview">${html(report)}</p></details>
+        </div>
+        <footer class="desktop-files-footer"><span aria-hidden="true">✓</span> Saved in your workspace</footer>
+      </section>
+      <section class="desktop-window submission-portal" aria-label="Fictional university submission portal">
+        <header class="desktop-window-bar portal-window-bar">
+          <span class="portal-brand-mark" aria-hidden="true">M</span>
+          <strong>MASUL Campus Portal</strong>
+          <span class="portal-simulation">Fictional portal</span>
+        </header>
+        <div class="portal-body">
+          <h1 id="sceneTitle" tabindex="-1">${html(title)}</h1>
+          <div class="portal-course-card">
+            <span class="report-symbol" aria-hidden="true"></span>
+            <div><h2>AI and Learning</h2><p>Activity 1 · Short report</p></div>
+            <p class="portal-due">Story deadline <time datetime="23:59">11:59 PM</time></p>
+          </div>
+          <button type="button" id="endingDropzone" class="portal-dropzone" aria-pressed="false">
+            <span class="portal-upload-icon" aria-hidden="true"></span>
+            <strong id="dropzoneTitle">Drop your report here</strong>
+            <span id="dropzoneHint">Or click or tap to attach it</span>
+          </button>
+          <div id="fictionalUpload" class="fictional-upload" hidden>
+            <progress id="fictionalUploadProgress" value="0" max="100" aria-label="Fictional upload progress"></progress>
+          </div>
+          <button type="button" id="submitAssignment" class="button-main portal-submit" disabled>Submit assignment</button>
+          <p id="portalStatus" class="status-line sr-only" role="status"></p>
+        </div>
+      </section>
     </div>
-    <div id="fictionalUpload" class="fictional-upload" hidden>
-      <progress id="fictionalUploadProgress" value="0" max="100" aria-label="Fictional upload progress"></progress>
-    </div>
-    <div class="portal-actions">
+    <footer class="desktop-dock">
       ${button('Back to Maya', 'backToEndingLibrary', 'button-secondary')}
-      <p id="portalStatus" class="status-line" role="status"></p>
-      <button type="button" id="submitAssignment" class="button-main" disabled>Submit assignment →</button>
-    </div>
-  </section>`;
+      <p><span>Campus desktop</span><time datetime="23:58">11:58 PM</time></p>
+    </footer>
+  </div>`;
 }
 
 function endingResultsMarkup() {
@@ -284,8 +303,8 @@ function setupSubmissionPortal(root, signal) {
     if (report.disabled) return;
     report.setAttribute('aria-pressed', 'true');
     dropzone.setAttribute('aria-pressed', 'true');
-    $('#dropzoneTitle', root).textContent = 'AI and Learning.docx attached';
-    $('#dropzoneHint', root).textContent = 'Ready for fictional submission';
+    $('#dropzoneTitle', root).textContent = 'Report attached';
+    $('#dropzoneHint', root).textContent = 'AI and Learning.docx · Ready to submit';
     submit.disabled = false;
     status.textContent = 'Workspace report attached.';
   };
@@ -325,6 +344,7 @@ function setupSubmissionPortal(root, signal) {
   submit.addEventListener('click', () => {
     if (submit.disabled) return;
     submit.disabled = back.disabled = report.disabled = dropzone.disabled = true;
+    submit.textContent = 'Submitting…';
     report.draggable = false;
     $('#fictionalUpload', root).hidden = false;
     status.textContent = 'Submitting in the story…';
@@ -382,12 +402,11 @@ function mountScene(id, {focus = true} = {}) {
   const hideHeading = activity2Step === 1 || ['dialogue', 'thought'].includes(scene.layout);
   root.id = id;
   root.setAttribute('aria-labelledby', 'sceneTitle');
+  const heading = scene.layout === 'ending-portal' ? '' : `
+    <p class="kicker scene-chapter">${activity2Step ? `Activity 2 · ${activity2Step} of 6` : scene.activity ? `Activity ${scene.activity} of 2` : id === 'P00' ? 'Interactive research experience' : html(scene.chapter || PROGRESS[scene.step])}</p>
+    <h1 id="sceneTitle" tabindex="-1"${hideHeading ? ' class="sr-only"' : ''}>${html(title)}</h1>`;
   root.innerHTML = `<img class="scene-art" src="${image(art)}" alt="" fetchpriority="high">
-    <div class="screen-content"><div class="scene-panel">
-      <p class="kicker scene-chapter">${activity2Step ? `Activity 2 · ${activity2Step} of 6` : scene.activity ? `Activity ${scene.activity} of 2` : id === 'P00' ? 'Interactive research experience' : html(scene.chapter || PROGRESS[scene.step])}</p>
-      <h1 id="sceneTitle" tabindex="-1"${hideHeading ? ' class="sr-only"' : ''}>${html(title)}</h1>
-      ${renderBody(scene)}
-    </div></div>`;
+    <div class="screen-content"><div class="scene-panel">${heading}${renderBody(scene)}</div></div>`;
   story.replaceChildren(root);
   $('.story-side').classList.toggle('activity2-side', Boolean(activity2Step));
   $('.story-side').classList.toggle('ending-side', Boolean(scene.ending));

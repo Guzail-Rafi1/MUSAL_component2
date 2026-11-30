@@ -35,3 +35,9 @@ Generated with the built-in OpenAI image-generation tool, using `maya-library-ta
 **Celebration scene**
 
 > Capture the next beat at the very same table. Both burst into relieved laughter, turn slightly toward one another, and each lifts one small celebratory fist close to their body. A low open laptop, notebook and plain paper coffee cup sit on the table. Warm cinematic climax, authentic unposed smiles, relaxed shoulders, amber highlights and purple-blue at the edges. Both faces unobscured. Keep the gesture grounded for a quiet library.
+
+## campus-desktop-night.webp
+
+Generated with the built-in OpenAI image generation tool for the fictional submission desktop and encoded as quality-82 WebP.
+
+> Create a wide landscape cinematic photograph of a quiet contemporary university library exterior just before midnight. A glass and dark stone library sits left of center with golden lit windows and warm path lamps, subtle reflections on the stone courtyard, trees framing the upper corners, midnight blue sky and violet shadows. Keep the right half and lower center subdued so interface windows are legible over it. The scene is unoccupied. Render only the photographic campus scene. No signage, words, logos, watermarks, or interface elements.

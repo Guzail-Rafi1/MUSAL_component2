@@ -103,7 +103,7 @@ const STORY_SCENES = {
   A2_DISCUSS: {art: 'library', time: '18:50', step: 7, title: 'Talk it through with Maya', layout: 'a2-discuss', activity: 2},
   A2_REFLECTION: {art: 'revision', time: '19:20', step: 8, title: 'Activity 2 reflection', layout: 'reflection', activity: 2},
   ENDING_LIBRARY: {art: 'deadline-library', time: '23:58', step: 9, chapter: 'University library', title: '11:58 PM', layout: 'ending-library', ending: true},
-  ENDING_PORTAL: {art: 'deadline-library', time: '23:58', step: 9, chapter: 'Campus portal · Fictional', title: 'Assignment submission', layout: 'ending-portal', ending: true},
+  ENDING_PORTAL: {art: 'campus-desktop-night', time: '23:58', step: 9, title: 'Assignment submission', layout: 'ending-portal', ending: true},
   ENDING_SUCCESS: {art: 'deadline-celebration', time: '23:59', step: 9, chapter: 'Fictional submission · 11:59 PM', title: 'Submission Successful', layout: 'ending-success', ending: true},
   COMPLETE: {art: 'deadline-library', time: '23:59', step: 10, chapter: 'End of the story', title: 'Deadline Survived!', layout: 'complete', ending: true},
   LEFT: {art: 'finale', time: '', step: 10, title: 'You left the study.', layout: 'left'}
