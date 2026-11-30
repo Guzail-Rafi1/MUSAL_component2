@@ -208,9 +208,10 @@ function submissionPortalMarkup(title) {
     <div class="desktop-windows">
       <div class="desktop-workspace">
         <div id="submissionGuideSlot"></div>
-        <section class="desktop-window workspace-report" aria-labelledby="assignmentFilesTitle">
-          <header class="desktop-window-bar">
-            <span class="desktop-window-tab"><span class="desktop-folder" aria-hidden="true"></span><h2 id="assignmentFilesTitle">File browser</h2></span>
+        <section id="filesWindow" class="desktop-window workspace-report" aria-labelledby="assignmentFilesTitle">
+          <header class="desktop-window-bar" role="group" aria-label="File Explorer title bar. Use the arrow keys to move the window." title="Drag to move File Explorer">
+            <span class="desktop-window-tab"><span class="desktop-folder" aria-hidden="true"></span><h2 id="assignmentFilesTitle">File Explorer</h2></span>
+            <button type="button" class="desktop-minimize" aria-label="Minimize File Explorer" title="Minimize File Explorer"></button>
           </header>
           <p class="desktop-file-path">Campus desktop <span aria-hidden="true">›</span> Workspace <span aria-hidden="true">›</span> Assignments</p>
           <div class="desktop-file-browser">
@@ -231,9 +232,10 @@ function submissionPortalMarkup(title) {
           <footer class="desktop-files-footer"><span aria-hidden="true">✓</span> 1 saved file</footer>
         </section>
       </div>
-      <section class="desktop-window submission-portal" aria-label="Fictional university submission portal">
-        <header class="desktop-window-bar portal-window-bar">
+      <section id="portalWindow" class="desktop-window submission-portal" aria-label="Fictional university submission portal">
+        <header class="desktop-window-bar portal-window-bar" role="group" aria-label="Campus Portal title bar. Use the arrow keys to move the window." title="Drag to move Campus Portal">
           <span class="desktop-window-tab"><span class="portal-brand-mark" aria-hidden="true">M</span> Campus Portal</span>
+          <button type="button" class="desktop-minimize" aria-label="Minimize Campus Portal" title="Minimize Campus Portal"></button>
         </header>
         <div class="portal-address-bar">
           <p class="desktop-file-path">campus.masul <span aria-hidden="true">›</span> assignments <span aria-hidden="true">›</span> submit</p>
@@ -252,15 +254,23 @@ function submissionPortalMarkup(title) {
               <div><h2>AI and Learning</h2><p>Activity 1 · Short report</p></div>
               <p class="portal-due">Story deadline <time datetime="23:59">11:59 PM</time></p>
             </div>
-            <button type="button" id="endingDropzone" class="portal-dropzone" aria-pressed="false">
-              <span class="portal-upload-icon" aria-hidden="true"></span>
-              <strong id="dropzoneTitle">Drag and drop your report here</strong>
-              <span id="dropzoneHint">Or click or tap to attach it</span>
-            </button>
-            <div id="fictionalUpload" class="fictional-upload" hidden>
-              <progress id="fictionalUploadProgress" value="0" max="100" aria-label="Fictional upload progress"></progress>
+            <div id="submissionControls">
+              <button type="button" id="endingDropzone" class="portal-dropzone" aria-pressed="false">
+                <span class="portal-upload-icon" aria-hidden="true"></span>
+                <strong id="dropzoneTitle">Drag and drop your report here</strong>
+                <span id="dropzoneHint">Or select this box to attach the saved report</span>
+              </button>
+              <div id="fictionalUpload" class="fictional-upload" hidden>
+                <progress id="fictionalUploadProgress" value="0" max="100" aria-label="Fictional upload progress"></progress>
+              </div>
+              <button type="button" id="submitAssignment" class="button-main portal-submit" disabled>Submit Assignment</button>
             </div>
-            <button type="button" id="submitAssignment" class="button-main portal-submit" disabled>Submit assignment</button>
+            <section id="portalReceipt" class="portal-receipt" aria-labelledby="portalReceiptTitle" hidden>
+              <span class="portal-receipt-check" aria-hidden="true">✓</span>
+              <h2 id="portalReceiptTitle" tabindex="-1">Submitted Successfully — 11:59 PM</h2>
+              <p>AI and Learning.docx</p>
+              ${button('Return to Maya', 'returnToMaya')}
+            </section>
             <p id="portalStatus" class="status-line sr-only" role="status"></p>
           </div>
         </div>
@@ -269,10 +279,10 @@ function submissionPortalMarkup(title) {
     <footer class="desktop-dock" aria-label="Campus desktop taskbar">
       ${button('Back to Maya', 'backToEndingLibrary', 'button-secondary')}
       <div class="desktop-app-switcher">
-        <button type="button" class="button-secondary" data-desktop-focus="workspaceReport"><span class="desktop-folder" aria-hidden="true"></span> Files</button>
-        <button type="button" class="button-secondary" data-desktop-focus="sceneTitle"><span class="portal-brand-mark" aria-hidden="true">M</span> Portal</button>
+        <button type="button" class="button-secondary" data-desktop-focus="workspaceReport" aria-controls="filesWindow" aria-expanded="true"><span class="desktop-folder" aria-hidden="true"></span> Files</button>
+        <button type="button" class="button-secondary" data-desktop-focus="sceneTitle" aria-controls="portalWindow" aria-expanded="true"><span class="portal-brand-mark" aria-hidden="true">M</span> Portal</button>
       </div>
-      <time datetime="23:58" aria-label="Story time 11:58 PM">11:58 PM</time>
+      <time id="desktopClock" datetime="23:58" title="Story time">11:58 PM</time>
     </footer>
   </div>`;
 }
@@ -312,7 +322,96 @@ function endingResultsMarkup() {
   </div>`;
 }
 
+function setupDesktopWindows(root, signal) {
+  const desktop = $('.desktop-windows', root);
+  const roomy = matchMedia('(min-width: 801px)');
+  const windows = [...root.querySelectorAll('.desktop-window')].map((element) => ({
+    element, x: 0, y: 0, titleBar: $('.desktop-window-bar', element),
+    task: $(`[data-desktop-focus][aria-controls="${element.id}"]`, root)
+  }));
+  const portal = windows.find(({element}) => element.id === 'portalWindow');
+
+  function bringToFront(active) {
+    for (const entry of windows) entry.element.classList.toggle('window-active', entry === active);
+  }
+
+  function restore(entry) {
+    entry.element.classList.remove('window-minimized');
+    entry.task.setAttribute('aria-expanded', 'true');
+    bringToFront(entry);
+  }
+
+  function move(entry, x, y) {
+    const area = desktop.getBoundingClientRect();
+    const bounds = entry.element.getBoundingClientRect();
+    entry.x = Math.max(area.left - bounds.left + entry.x, Math.min(x, area.right - bounds.right + entry.x));
+    entry.y = Math.max(area.top - bounds.top + entry.y, Math.min(y, area.bottom - bounds.bottom + entry.y));
+    entry.element.style.translate = `${entry.x}px ${entry.y}px`;
+  }
+
+  for (const entry of windows) {
+    const {element, titleBar, task} = entry;
+    let drag = null;
+    element.addEventListener('pointerdown', () => bringToFront(entry));
+    element.addEventListener('focusin', () => bringToFront(entry));
+    task.addEventListener('click', () => {
+      restore(entry);
+      document.getElementById(task.dataset.desktopFocus).focus();
+    });
+    $('.desktop-minimize', element).addEventListener('click', () => {
+      element.classList.add('window-minimized');
+      task.setAttribute('aria-expanded', 'false');
+      task.focus();
+    });
+    titleBar.addEventListener('pointerdown', (event) => {
+      if (!roomy.matches || !event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
+      event.preventDefault();
+      titleBar.focus({preventScroll: true});
+      titleBar.setPointerCapture(event.pointerId);
+      drag = {id: event.pointerId, startX: event.clientX - entry.x, startY: event.clientY - entry.y};
+      element.classList.add('window-moving');
+    });
+    titleBar.addEventListener('pointermove', (event) => {
+      if (roomy.matches && drag?.id === event.pointerId) move(entry, event.clientX - drag.startX, event.clientY - drag.startY);
+    });
+    titleBar.addEventListener('lostpointercapture', () => {
+      drag = null;
+      element.classList.remove('window-moving');
+    });
+    titleBar.addEventListener('keydown', (event) => {
+      if (!roomy.matches || event.target !== titleBar) return;
+      const offset = {ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24]}[event.key];
+      if (!offset) return;
+      event.preventDefault();
+      move(entry, entry.x + offset[0], entry.y + offset[1]);
+    });
+  }
+
+  const fitDesktop = () => {
+    for (const entry of windows) {
+      entry.titleBar.tabIndex = roomy.matches ? 0 : -1;
+      if (roomy.matches) {
+        move(entry, entry.x, entry.y);
+      } else {
+        entry.x = entry.y = 0;
+        entry.element.style.removeProperty('translate');
+        entry.element.classList.remove('window-minimized');
+        entry.task.setAttribute('aria-expanded', 'true');
+      }
+    }
+  };
+  const resize = new ResizeObserver(fitDesktop);
+  resize.observe(desktop);
+  for (const {element} of windows) resize.observe(element);
+  roomy.addEventListener('change', fitDesktop, {signal});
+  signal.addEventListener('abort', () => resize.disconnect(), {once: true});
+  fitDesktop();
+  bringToFront(portal);
+  return () => restore(portal);
+}
+
 function setupSubmissionPortal(root, signal) {
+  const showPortal = setupDesktopWindows(root, signal);
   const report = $('#workspaceReport', root);
   const dropzone = $('#endingDropzone', root);
   const submit = $('#submitAssignment', root);
@@ -325,23 +424,24 @@ function setupSubmissionPortal(root, signal) {
 
   const attach = () => {
     if (report.disabled) return;
+    showPortal();
     report.setAttribute('aria-pressed', 'true');
     dropzone.setAttribute('aria-pressed', 'true');
-    $('#dropzoneTitle', root).textContent = 'Report attached';
+    $('#dropzoneTitle', root).textContent = 'File Attached';
     $('#dropzoneHint', root).textContent = 'AI and Learning.docx · Ready to submit';
     submit.disabled = false;
     status.textContent = 'Workspace report attached.';
     if (!guide.hidden) openGuide('ENDING_PORTAL', false);
   };
+  back.addEventListener('click', () => mountScene(state.fictionalSubmitted ? 'ENDING_SUCCESS' : 'ENDING_LIBRARY'));
+  $('#returnToMaya', root).addEventListener('click', () => mountScene('ENDING_SUCCESS'));
   $('#submissionHelp', root).addEventListener('click', () => openGuide('ENDING_PORTAL', true));
-  root.querySelectorAll('[data-desktop-focus]').forEach((button) => {
-    button.addEventListener('click', () => document.getElementById(button.dataset.desktopFocus).focus());
-  });
   report.addEventListener('click', attach);
   dropzone.addEventListener('click', attach);
   report.addEventListener('dragstart', (event) => {
     if (report.disabled) return event.preventDefault();
     draggingReport = true;
+    showPortal();
     root.classList.add('report-dragging');
     event.dataTransfer.setData(WORKSPACE_REPORT_DRAG, 'activity-1');
     event.dataTransfer.effectAllowed = 'copy';
@@ -391,7 +491,17 @@ function setupSubmissionPortal(root, signal) {
         return;
       }
       state.fictionalSubmitted = true;
-      mountScene('ENDING_SUCCESS');
+      $('#submissionControls', root).hidden = true;
+      $('#portalReceipt', root).hidden = false;
+      status.textContent = '';
+      const clock = $('#desktopClock', root);
+      clock.dateTime = '23:59';
+      clock.textContent = '11:59 PM';
+      back.textContent = 'Return to Maya';
+      back.disabled = false;
+      if (!guide.hidden) openGuide('ENDING_PORTAL', false);
+      showPortal();
+      $('#portalReceiptTitle', root).focus();
     };
     frame = requestAnimationFrame(animate);
   });
@@ -487,7 +597,6 @@ function mountScene(id, {focus = true} = {}) {
   });
   next('#backReflection', 'A2_REFLECTION');
   next('#openEndingPortal', 'ENDING_PORTAL');
-  next('#backToEndingLibrary', 'ENDING_LIBRARY');
   next('#showEndingResults', 'COMPLETE');
   $('#openStudyInfo', root)?.addEventListener('click', openStudyInfo);
   $('#startStory', root)?.addEventListener('click', () => {
@@ -597,8 +706,9 @@ function openGuide(cue, focus) {
   }[cue];
   let guideText = MAYA_GUIDE[cue];
   if (cue === 'A2_WORK') guideText = 'Write your response in Document when you’re ready.';
-  if (cue === 'ENDING_PORTAL' && $('#endingDropzone[aria-pressed="true"]')) {
-    guideText = 'Your report is attached. Choose Submit assignment.';
+  if (cue === 'ENDING_PORTAL') {
+    if (state.fictionalSubmitted) guideText = 'Your report went through. Return to Maya.';
+    else if ($('#endingDropzone[aria-pressed="true"]')) guideText = 'Your report is attached. Choose Submit Assignment.';
   }
   $('#mayaGuideTitle').textContent = cue === 'ENDING_PORTAL' ? 'Submission guide' : 'Story guide';
   $('#mayaGuideText').textContent = previewTip || guideText;

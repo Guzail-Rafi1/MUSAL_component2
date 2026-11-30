@@ -244,25 +244,30 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .campus-desktop { display: grid; gap: clamp(.75rem, 2vw, 1.4rem); }
 .desktop-windows {
   display: grid; grid-template-columns: minmax(17rem, .59fr) minmax(0, 1fr);
-  gap: clamp(.8rem, 1.5vw, 1.35rem); align-items: end;
+  gap: clamp(.8rem, 1.5vw, 1.35rem); align-items: end; isolation: isolate;
 }
 .desktop-workspace { min-width: 0; }
 #submissionGuideSlot:has(> .maya-guide:not([hidden])) { margin-block-end: .9rem; }
 #submissionGuideSlot .maya-guide { max-width: 24rem; }
 #submissionGuideSlot .maya-guide p { margin-block: .4rem .55rem; }
 .desktop-window {
-  min-width: 0; overflow: hidden; border: 1px solid #af98d17d; border-radius: .7rem;
+  position: relative; min-width: 0; overflow: hidden; border: 1px solid #af98d17d; border-radius: .7rem;
   box-shadow: 0 20px 56px #080612bf, 0 1px 1px #d8c8ff36 inset;
 }
-.desktop-window:focus-within { border-color: #cbb3f7; }
+.desktop-window.window-active { z-index: 2; border-color: #cbb3f7; }
+.desktop-window.window-minimized { visibility: hidden; }
+.desktop-window.window-moving { box-shadow: 0 22px 66px #080612f0, 0 0 0 1px #d9b7ff; }
 .desktop-window-bar {
   display: flex; align-items: end; padding: .48rem .58rem 0;
   background: #181721; border-bottom: 1px solid #d9c6f129; font-size: .88rem;
 }
-.desktop-window-bar::after {
-  content: ''; width: 1.9rem; height: .22rem; margin: 0 .18rem .88rem auto;
-  background: radial-gradient(circle closest-side, #c3b5d5 90%, transparent) 0 / .62rem 100% repeat-x;
+.desktop-minimize {
+  display: none; place-items: center; align-self: center; width: 2.35rem; min-height: 2rem;
+  margin: 0 0 .35rem auto; border: 1px solid transparent; border-radius: .4rem; color: #f1dfff; background: transparent;
 }
+.desktop-minimize::before { content: ''; width: .72rem; height: 2px; border-radius: 1px; background: currentColor; }
+.desktop-minimize:hover { background: #413153; border-color: #e2c4ff45; }
+.desktop-window-bar:focus-visible, .desktop-minimize:focus-visible { outline-offset: -3px; }
 .desktop-window-tab {
   display: flex; align-items: center; gap: .6rem; min-height: 2.25rem; padding: .32rem .78rem;
   border: 1px solid #d9c6f12c; border-bottom: 0; border-radius: .49rem .49rem 0 0;
@@ -382,7 +387,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
   display: grid; align-content: center; justify-items: center; gap: .34rem;
   border: 2px dashed #bb95f4a8; border-radius: .78rem; color: var(--ink); font-size: 1rem;
   background: radial-gradient(ellipse at 50% 0, #7049b151, transparent 85%), #302347;
-  text-align: center; transition: background-color .2s ease, border-color .2s ease;
+  text-align: center; transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease;
 }
 .portal-upload-icon {
   position: relative; width: 2.5rem; height: 2.4rem; margin-bottom: .3rem; color: #debbff;
@@ -409,6 +414,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .submission-portal .portal-submit:disabled { background: #352546; color: #c7b5d8; box-shadow: none; opacity: 1; cursor: default; }
 .fictional-upload { margin-top: .8rem; }
 .fictional-upload progress { display: block; width: 100%; height: .7rem; accent-color: #cb9df9; }
+.portal-receipt {
+  display: grid; place-items: center; align-content: center; gap: .5rem; min-height: 14.5rem; margin-top: .85rem;
+  padding: 1rem; border: 1px solid #a1debd85; border-radius: .78rem; text-align: center;
+  background: radial-gradient(ellipse at 50% 0, #46755848, transparent 85%), #202b32;
+  animation: ending-reveal .36s ease-out both;
+}
+.portal-receipt-check {
+  display: grid; place-items: center; width: 2.65rem; aspect-ratio: 1; border-radius: 50%;
+  background: #b8eac8; color: #193726; font-size: 1.55rem; font-weight: 800;
+}
+.portal-receipt h2 { margin: 0; font-size: clamp(1.14rem, 2.5vw, 1.55rem); letter-spacing: -.035em; color: #ebfff1; }
+.portal-receipt p { margin: 0 0 .2rem; color: #d0e6dc; font-size: .9rem; overflow-wrap: anywhere; }
 .desktop-dock {
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .75rem; padding: .45rem .7rem;
   border: 1px solid #d3bcfc42; border-radius: .6rem; background: #181623ee;
@@ -418,9 +435,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .desktop-dock .button-secondary { min-height: 2.5rem; padding: .4rem .7rem; border-radius: .42rem; background: #2b253b; }
 .desktop-app-switcher { display: flex; gap: .38rem; }
 .desktop-app-switcher button { display: flex; align-items: center; gap: .5rem; }
+.desktop-app-switcher button[aria-expanded="false"] { background: #171420; border-style: dashed; }
 .desktop-app-switcher .portal-brand-mark { width: 1.23rem; border-radius: .3rem; font-size: .75rem; }
-.desktop-dock time { justify-self: end; color: var(--ink); font-weight: 720; white-space: nowrap; font-size: .88rem; }
+.desktop-dock time {
+  justify-self: end; color: var(--ink); font-weight: 720; white-space: nowrap; font-size: .88rem; font-variant-numeric: tabular-nums;
+}
 
+@media (min-width: 801px) {
+  .desktop-windows { padding-block: 2rem; }
+  .desktop-window-bar { cursor: grab; user-select: none; touch-action: none; }
+  .window-moving .desktop-window-bar { cursor: grabbing; }
+  .desktop-minimize { display: grid; }
+}
 @media (min-width: 1150px) {
   .desktop-file-browser { grid-template-columns: 7.65rem minmax(0, 1fr); }
   .desktop-file-tree { display: block; }
@@ -452,6 +478,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 }
 @media (prefers-reduced-motion: reduce) {
   .portal-dropzone { transition: none; }
+  .portal-receipt { animation: none; }
 }
 
 .ending-scene.screen-complete .scene-panel {

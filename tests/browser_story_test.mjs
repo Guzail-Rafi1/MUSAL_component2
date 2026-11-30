@@ -39,8 +39,10 @@ await new Promise((resolve, reject) => {
 let nextId = 0;
 const pending = new Map();
 const runtimeErrors = [];
+let interceptedDrag;
 socket.addEventListener('message', ({data}) => {
   const message = JSON.parse(data);
+  if (message.method === 'Input.dragIntercepted') interceptedDrag = message.params.data;
   if (message.method === 'Runtime.exceptionThrown') {
     const detail = message.params.exceptionDetails;
     runtimeErrors.push(detail.exception?.description || detail.text);
@@ -432,7 +434,10 @@ async function finishStory(index) {
   })()`), 'File and portal windows fit side by side on desktop and stack on mobile');
   assert.equal(await evaluate("document.querySelector('#ENDING_PORTAL input[type=file]')"), null);
   assert.equal(await evaluate("document.querySelector('#submitAssignment').disabled"), true);
+  assert.equal(await evaluate("document.querySelector('#endingDropzone').getAttribute('aria-pressed')"), 'false');
+  assert.equal(await evaluate("document.querySelector('#portalReceipt').hidden"), true);
   assert.match(await evaluate("document.querySelector('.portal-report-preview').textContent"), /Fictional work for activity 1/);
+  assert.equal(await evaluate("document.querySelector('.portal-report-preview').textContent === state.activities[0].task_response"), true);
   if (index === 0) {
     await capture('ending-portal-desktop');
     await click('#dismissGuide');
@@ -446,28 +451,64 @@ async function finishStory(index) {
       return !zone.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles: true, cancelable: true}));
     })()`), true);
     assert.equal(await evaluate("document.querySelector('#submitAssignment').disabled"), true);
-    await evaluate(`(() => {
-      const dataTransfer = new DataTransfer();
-      const report = document.querySelector('#workspaceReport');
-      const zone = document.querySelector('#endingDropzone');
-      report.dispatchEvent(new DragEvent('dragstart', {dataTransfer, bubbles: true, cancelable: true}));
-      zone.dispatchEvent(new DragEvent('dragover', {dataTransfer, bubbles: true, cancelable: true}));
-      zone.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles: true, cancelable: true}));
-      report.dispatchEvent(new DragEvent('dragend', {dataTransfer, bubbles: true}));
+    await pause(450);
+    const center = (selector) => evaluate(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return {x:r.left + r.width / 2, y:r.top + r.height / 2};
     })()`);
+    const press = (point) => command('Input.dispatchMouseEvent', {type:'mousePressed', ...point, button:'left', buttons:1, clickCount:1});
+    const move = (point) => command('Input.dispatchMouseEvent', {type:'mouseMoved', ...point, button:'left', buttons:1});
+    const release = (point) => command('Input.dispatchMouseEvent', {type:'mouseReleased', ...point, button:'left', buttons:0, clickCount:1});
+    for (const [windowId, dx] of [['filesWindow', 55], ['portalWindow', -45]]) {
+      const title = '#' + windowId + ' .desktop-window-tab';
+      const start = await center(title);
+      const end = {x:start.x + dx, y:start.y - 18};
+      await press(start);
+      await move(end);
+      await release(end);
+      const moved = await center(title);
+      assert.ok(Math.abs(moved.x - start.x) > 30 && moved.y < start.y - 10, windowId + ' moves by its title bar');
+    }
+    await click('#filesWindow .desktop-minimize');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#filesWindow')).visibility"), 'hidden');
+    await click('[aria-controls=filesWindow]');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#filesWindow')).visibility"), 'visible');
+    await click('#portalWindow .desktop-minimize');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#portalWindow')).visibility"), 'hidden');
+    const file = await center('#workspaceReport');
+    const drop = await center('#endingDropzone');
+    interceptedDrag = null;
+    await command('Input.setInterceptDrags', {enabled:true});
+    await press(file);
+    await move({x:file.x + 18, y:file.y});
+    for (let attempt = 0; attempt < 20 && !interceptedDrag; attempt++) await pause(60);
+    assert.ok(interceptedDrag, 'Dragging the saved report starts a browser drag');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#portalWindow')).visibility"), 'visible');
+    for (const type of ['dragEnter', 'dragOver']) {
+      await command('Input.dispatchDragEvent', {type, ...drop, data:interceptedDrag});
+    }
+    assert.equal(await evaluate("document.querySelector('#endingDropzone').classList.contains('drag-over')"), true);
+    await command('Input.dispatchDragEvent', {type:'drop', ...drop, data:interceptedDrag});
+    await command('Input.setInterceptDrags', {enabled:false});
     await capture('ending-portal-desktop-attached');
   } else {
     await click(index === 1 ? '#endingDropzone' : '#workspaceReport');
     if (index === 1) await capture('ending-portal-mobile');
   }
   assert.equal(await evaluate("document.querySelector('#endingDropzone').getAttribute('aria-pressed')"), 'true');
-  assert.equal(await evaluate("document.querySelector('#dropzoneTitle').textContent"), 'Report attached');
-  assert.match(await evaluate("document.querySelector('#mayaGuideText').textContent"), /Choose Submit assignment/);
+  assert.equal(await evaluate("document.querySelector('#dropzoneTitle').textContent"), 'File Attached');
+  assert.match(await evaluate("document.querySelector('#mayaGuideText').textContent"), /Choose Submit Assignment/);
   await click('#submitAssignment');
   assert.equal(await evaluate("document.querySelector('#fictionalUpload').hidden"), false);
+  await waitFor("!document.querySelector('#portalReceipt').hidden", 'fictional submission receipt');
+  assert.equal(await evaluate("document.querySelector('#portalReceiptTitle').textContent"), 'Submitted Successfully — 11:59 PM');
+  assert.equal(await evaluate("document.querySelector('#desktopClock').textContent"), '11:59 PM');
+  assert.equal(await evaluate('window.researchSaveRequests'), 0);
+  if (index === 0) await capture('ending-portal-receipt');
+  await click('#returnToMaya');
   await screen('ENDING_SUCCESS');
   assert.equal(await evaluate("document.querySelector('.story-side > #mayaGuide').hidden"), true);
-  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Submission Successful');
+  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'We made it!');
   assert.match(await evaluate("document.querySelector('.ending-bubbles').textContent"), /WAIT, IT WENT THROUGH\?!/);
   assert.equal(await evaluate('window.MASULAudio.getSnapshot().currentProfile'), 'closing');
   assert.equal(await evaluate('window.researchSaveRequests'), 0);
