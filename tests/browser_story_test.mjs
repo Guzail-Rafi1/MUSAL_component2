@@ -423,6 +423,8 @@ async function finishStory(index) {
   await screen('ENDING_PORTAL');
   assert.equal(await evaluate("document.activeElement.id"), 'sceneTitle');
   assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Assignment submission');
+  assert.equal(await evaluate("document.querySelector('#submissionGuideSlot #mayaGuide').hidden"), false);
+  assert.match(await evaluate("document.querySelector('#mayaGuideText').textContent"), /Drag and drop.*dashed box/);
   assert.ok(await evaluate(`(() => {
     const files = document.querySelector('.workspace-report').getBoundingClientRect();
     const portal = document.querySelector('.submission-portal').getBoundingClientRect();
@@ -433,6 +435,10 @@ async function finishStory(index) {
   assert.match(await evaluate("document.querySelector('.portal-report-preview').textContent"), /Fictional work for activity 1/);
   if (index === 0) {
     await capture('ending-portal-desktop');
+    await click('#dismissGuide');
+    assert.equal(await evaluate("document.querySelector('#mayaGuide').hidden"), true);
+    await click('#submissionHelp');
+    assert.equal(await evaluate("document.querySelector('#mayaGuide').hidden"), false);
     assert.equal(await evaluate(`(() => {
       const zone = document.querySelector('#endingDropzone');
       const dataTransfer = new DataTransfer();
@@ -456,9 +462,11 @@ async function finishStory(index) {
   }
   assert.equal(await evaluate("document.querySelector('#endingDropzone').getAttribute('aria-pressed')"), 'true');
   assert.equal(await evaluate("document.querySelector('#dropzoneTitle').textContent"), 'Report attached');
+  assert.match(await evaluate("document.querySelector('#mayaGuideText').textContent"), /Choose Submit assignment/);
   await click('#submitAssignment');
   assert.equal(await evaluate("document.querySelector('#fictionalUpload').hidden"), false);
   await screen('ENDING_SUCCESS');
+  assert.equal(await evaluate("document.querySelector('.story-side > #mayaGuide').hidden"), true);
   assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Submission Successful');
   assert.match(await evaluate("document.querySelector('.ending-bubbles').textContent"), /WAIT, IT WENT THROUGH\?!/);
   assert.equal(await evaluate('window.MASULAudio.getSnapshot().currentProfile'), 'closing');

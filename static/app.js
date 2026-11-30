@@ -206,50 +206,73 @@ function submissionPortalMarkup(title) {
   const reportWords = report.match(/\S+/g)?.length || 0;
   return `<div class="campus-desktop">
     <div class="desktop-windows">
-      <section class="desktop-window workspace-report" aria-labelledby="assignmentFilesTitle">
-        <header class="desktop-window-bar">
-          <span class="desktop-folder" aria-hidden="true"></span>
-          <h2 id="assignmentFilesTitle">Assignment files</h2>
-        </header>
-        <div class="desktop-file-path">Workspace <span aria-hidden="true">›</span> Assignments</div>
-        <div class="report-drawer">
-          <button type="button" id="workspaceReport" class="report-file" draggable="true" aria-pressed="false">
-            <span class="report-symbol" aria-hidden="true"></span>
-            <span><strong>AI and Learning.docx</strong><small>Activity 1 · ${reportWords} ${reportWords === 1 ? 'word' : 'words'}</small></span>
-          </button>
-          <details><summary>View saved report</summary><p class="portal-report-preview">${html(report)}</p></details>
-        </div>
-        <footer class="desktop-files-footer"><span aria-hidden="true">✓</span> Saved in your workspace</footer>
-      </section>
+      <div class="desktop-workspace">
+        <div id="submissionGuideSlot"></div>
+        <section class="desktop-window workspace-report" aria-labelledby="assignmentFilesTitle">
+          <header class="desktop-window-bar">
+            <span class="desktop-window-tab"><span class="desktop-folder" aria-hidden="true"></span><h2 id="assignmentFilesTitle">File browser</h2></span>
+          </header>
+          <p class="desktop-file-path">Campus desktop <span aria-hidden="true">›</span> Workspace <span aria-hidden="true">›</span> Assignments</p>
+          <div class="desktop-file-browser">
+            <div class="desktop-file-tree">
+              <strong>Workspace</strong>
+              <span aria-current="location"><span class="desktop-folder" aria-hidden="true"></span> Assignments</span>
+            </div>
+            <div class="report-drawer">
+              <p class="desktop-file-list-label">Saved files</p>
+              <button type="button" id="workspaceReport" class="report-file" draggable="true" aria-pressed="false">
+                <span class="report-symbol" aria-hidden="true"></span>
+                <span><strong>AI and Learning.docx</strong><small>Activity 1 · ${reportWords} ${reportWords === 1 ? 'word' : 'words'}</small></span>
+                <span class="report-grip" aria-hidden="true"></span>
+              </button>
+              <details><summary>View saved report</summary><p class="portal-report-preview">${html(report)}</p></details>
+            </div>
+          </div>
+          <footer class="desktop-files-footer"><span aria-hidden="true">✓</span> 1 saved file</footer>
+        </section>
+      </div>
       <section class="desktop-window submission-portal" aria-label="Fictional university submission portal">
         <header class="desktop-window-bar portal-window-bar">
-          <span class="portal-brand-mark" aria-hidden="true">M</span>
-          <strong>MASUL Campus Portal</strong>
-          <span class="portal-simulation">Fictional portal</span>
+          <span class="desktop-window-tab"><span class="portal-brand-mark" aria-hidden="true">M</span> Campus Portal</span>
         </header>
-        <div class="portal-body">
-          <h1 id="sceneTitle" tabindex="-1">${html(title)}</h1>
-          <div class="portal-course-card">
-            <span class="report-symbol" aria-hidden="true"></span>
-            <div><h2>AI and Learning</h2><p>Activity 1 · Short report</p></div>
-            <p class="portal-due">Story deadline <time datetime="23:59">11:59 PM</time></p>
+        <div class="portal-address-bar">
+          <p class="desktop-file-path">campus.masul <span aria-hidden="true">›</span> assignments <span aria-hidden="true">›</span> submit</p>
+          <span class="portal-simulation">Fictional portal</span>
+        </div>
+        <div class="portal-window-content">
+          <nav class="portal-navigation" aria-label="Campus portal">
+            <div class="portal-university"><span class="portal-brand-mark" aria-hidden="true">M</span><span><strong>MASUL</strong><small>Student portal</small></span></div>
+            <span class="portal-nav-current" aria-current="page">Assignments</span>
+            <button type="button" id="submissionHelp" aria-controls="mayaGuide" aria-expanded="false">Submission help</button>
+          </nav>
+          <div class="portal-body">
+            <h1 id="sceneTitle" tabindex="-1">${html(title)}</h1>
+            <div class="portal-course-card">
+              <span class="report-symbol" aria-hidden="true"></span>
+              <div><h2>AI and Learning</h2><p>Activity 1 · Short report</p></div>
+              <p class="portal-due">Story deadline <time datetime="23:59">11:59 PM</time></p>
+            </div>
+            <button type="button" id="endingDropzone" class="portal-dropzone" aria-pressed="false">
+              <span class="portal-upload-icon" aria-hidden="true"></span>
+              <strong id="dropzoneTitle">Drag and drop your report here</strong>
+              <span id="dropzoneHint">Or click or tap to attach it</span>
+            </button>
+            <div id="fictionalUpload" class="fictional-upload" hidden>
+              <progress id="fictionalUploadProgress" value="0" max="100" aria-label="Fictional upload progress"></progress>
+            </div>
+            <button type="button" id="submitAssignment" class="button-main portal-submit" disabled>Submit assignment</button>
+            <p id="portalStatus" class="status-line sr-only" role="status"></p>
           </div>
-          <button type="button" id="endingDropzone" class="portal-dropzone" aria-pressed="false">
-            <span class="portal-upload-icon" aria-hidden="true"></span>
-            <strong id="dropzoneTitle">Drop your report here</strong>
-            <span id="dropzoneHint">Or click or tap to attach it</span>
-          </button>
-          <div id="fictionalUpload" class="fictional-upload" hidden>
-            <progress id="fictionalUploadProgress" value="0" max="100" aria-label="Fictional upload progress"></progress>
-          </div>
-          <button type="button" id="submitAssignment" class="button-main portal-submit" disabled>Submit assignment</button>
-          <p id="portalStatus" class="status-line sr-only" role="status"></p>
         </div>
       </section>
     </div>
-    <footer class="desktop-dock">
+    <footer class="desktop-dock" aria-label="Campus desktop taskbar">
       ${button('Back to Maya', 'backToEndingLibrary', 'button-secondary')}
-      <p><span>Campus desktop</span><time datetime="23:58">11:58 PM</time></p>
+      <div class="desktop-app-switcher">
+        <button type="button" class="button-secondary" data-desktop-focus="workspaceReport"><span class="desktop-folder" aria-hidden="true"></span> Files</button>
+        <button type="button" class="button-secondary" data-desktop-focus="sceneTitle"><span class="portal-brand-mark" aria-hidden="true">M</span> Portal</button>
+      </div>
+      <time datetime="23:58" aria-label="Story time 11:58 PM">11:58 PM</time>
     </footer>
   </div>`;
 }
@@ -296,6 +319,7 @@ function setupSubmissionPortal(root, signal) {
   const back = $('#backToEndingLibrary', root);
   const status = $('#portalStatus', root);
   const progress = $('#fictionalUploadProgress', root);
+  const guide = $('#mayaGuide');
   let draggingReport = false;
   let frame = 0;
 
@@ -307,18 +331,25 @@ function setupSubmissionPortal(root, signal) {
     $('#dropzoneHint', root).textContent = 'AI and Learning.docx · Ready to submit';
     submit.disabled = false;
     status.textContent = 'Workspace report attached.';
+    if (!guide.hidden) openGuide('ENDING_PORTAL', false);
   };
+  $('#submissionHelp', root).addEventListener('click', () => openGuide('ENDING_PORTAL', true));
+  root.querySelectorAll('[data-desktop-focus]').forEach((button) => {
+    button.addEventListener('click', () => document.getElementById(button.dataset.desktopFocus).focus());
+  });
   report.addEventListener('click', attach);
   dropzone.addEventListener('click', attach);
   report.addEventListener('dragstart', (event) => {
     if (report.disabled) return event.preventDefault();
     draggingReport = true;
+    root.classList.add('report-dragging');
     event.dataTransfer.setData(WORKSPACE_REPORT_DRAG, 'activity-1');
     event.dataTransfer.effectAllowed = 'copy';
   });
   report.addEventListener('dragend', () => {
     draggingReport = false;
     dropzone.classList.remove('drag-over');
+    root.classList.remove('report-dragging');
   });
   dropzone.addEventListener('dragover', (event) => {
     if (!draggingReport || report.disabled || !event.dataTransfer.types.includes(WORKSPACE_REPORT_DRAG)) return;
@@ -334,6 +365,7 @@ function setupSubmissionPortal(root, signal) {
     dropzone.classList.remove('drag-over');
     if (draggingReport && event.dataTransfer.getData(WORKSPACE_REPORT_DRAG) === 'activity-1') attach();
     draggingReport = false;
+    root.classList.remove('report-dragging');
   });
   for (const type of ['dragover', 'drop']) {
     document.addEventListener(type, (event) => {
@@ -407,15 +439,20 @@ function mountScene(id, {focus = true} = {}) {
     <h1 id="sceneTitle" tabindex="-1"${hideHeading ? ' class="sr-only"' : ''}>${html(title)}</h1>`;
   root.innerHTML = `<img class="scene-art" src="${image(art)}" alt="" fetchpriority="high">
     <div class="screen-content"><div class="scene-panel">${heading}${renderBody(scene)}</div></div>`;
+  const storySide = $('.story-side');
+  const guide = $('#mayaGuide');
+  const submissionGuide = $('#submissionGuideSlot', root);
+  if (submissionGuide) submissionGuide.append(guide);
+  else if (guide.parentElement !== storySide) storySide.insertBefore(guide, $('#activity1GuideButton'));
   story.replaceChildren(root);
-  $('.story-side').classList.toggle('activity2-side', Boolean(activity2Step));
-  $('.story-side').classList.toggle('ending-side', Boolean(scene.ending));
+  storySide.classList.toggle('activity2-side', Boolean(activity2Step));
+  storySide.classList.toggle('ending-side', Boolean(scene.ending));
   const assignmentGuide = id === 'A1_WORK';
   $('#activity1GuideButton').hidden = !assignmentGuide;
   if (!assignmentGuide && $('#activity1Guide').open) $('#activity1Guide').close();
   const taskHelp = assignmentGuide ? 'activity1Guide' : activity2Step === 2 ? 'activity2AssistantHelp' : '';
   const helpButton = $('#mayaHelp');
-  const helpLabel = assignmentGuide ? 'Activity 1 AI Guide' : taskHelp ? 'Activity 2 assistant help' : 'Story guide';
+  const helpLabel = assignmentGuide ? 'Activity 1 AI Guide' : taskHelp ? 'Activity 2 assistant help' : submissionGuide ? 'Submission help' : 'Story guide';
   helpButton.setAttribute('aria-label', helpLabel);
   helpButton.setAttribute('aria-controls', taskHelp || 'mayaGuide');
   if (taskHelp) helpButton.setAttribute('aria-haspopup', 'dialog');
@@ -425,7 +462,7 @@ function mountScene(id, {focus = true} = {}) {
   $('#chapterLabel').textContent = PROGRESS[scene.step];
   $('#chapterProgress').value = scene.step;
   reflectStoryClock(scene.ending ? NaN : storyMinutes(scene.time), scene.step >= 3 && scene.step < 10);
-  if (!scene.ending && !activity2Step && !assignmentGuide && !state.notices.has(id)) openGuide(id, false);
+  if ((!scene.ending || submissionGuide) && !activity2Step && !assignmentGuide && !state.notices.has(id)) openGuide(id, false);
   $('#exitBtn').hidden = id === 'LEFT';
   window.scrollTo({top: 0, behavior: 'instant'});
   window.MASULAudio?.enterScene({id, notify: scene.notify});
@@ -535,6 +572,7 @@ async function replyToMaya(root, scene, signal) {
 function closeGuide(restoreFocus = false) {
   $('#mayaGuide').hidden = true;
   $('#mayaHelp').setAttribute('aria-expanded', 'false');
+  $('#submissionHelp')?.setAttribute('aria-expanded', 'false');
   if (restoreFocus) {
     state.notices.add(current);
     $('#mayaHelp').focus();
@@ -557,11 +595,16 @@ function openGuide(cue, focus) {
     C00: 'Tap Find a table to head inside.',
     COMPLETE: 'Tap Finish & Exit when you’re ready.'
   }[cue];
-  const guideText = cue === 'A2_WORK'
-    ? 'Write your response in Document when you’re ready.' : MAYA_GUIDE[cue];
+  let guideText = MAYA_GUIDE[cue];
+  if (cue === 'A2_WORK') guideText = 'Write your response in Document when you’re ready.';
+  if (cue === 'ENDING_PORTAL' && $('#endingDropzone[aria-pressed="true"]')) {
+    guideText = 'Your report is attached. Choose Submit assignment.';
+  }
+  $('#mayaGuideTitle').textContent = cue === 'ENDING_PORTAL' ? 'Submission guide' : 'Story guide';
   $('#mayaGuideText').textContent = previewTip || guideText;
   guide.hidden = false;
   $('#mayaHelp').setAttribute('aria-expanded', 'true');
+  $('#submissionHelp')?.setAttribute('aria-expanded', 'true');
   if (focus) $('#dismissGuide').focus();
 }
 

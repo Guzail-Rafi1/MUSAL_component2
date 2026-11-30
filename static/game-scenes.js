@@ -64,7 +64,7 @@ const MAYA_GUIDE = {
   A2_DISCUSS: 'Explain your choice to Maya, or go back to your notes.',
   A2_REFLECTION: 'Answer the four questions about Activity 2.',
   ENDING_LIBRARY: 'Open the fictional assignment portal when you’re ready.',
-  ENDING_PORTAL: 'Select the report from your workspace, then submit it in the story.',
+  ENDING_PORTAL: 'Drag and drop your saved report into the dashed box.',
   ENDING_SUCCESS: 'Continue to see your session results.',
   COMPLETE: 'Review your session results and privacy confirmations before saving your research responses.',
   LEFT: 'Tap Return to start if you want to begin again.'
