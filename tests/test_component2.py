@@ -11,6 +11,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from openpyxl import load_workbook
 
@@ -201,10 +202,12 @@ class Component2ResearchTests(unittest.TestCase):
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
 
-            def request(method, path, *, cookie=None, data=None, content_type='application/json'):
+            def request(method, path, *, cookie=None, data=None, content_type='application/json', admin_key=None):
                 headers = {'Content-Type': content_type}
                 if cookie:
                     headers['Cookie'] = cookie
+                if admin_key:
+                    headers['X-MASUL-Admin'] = admin_key
                 conn = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
                 try:
                     conn.request(method, path, body=json.dumps(data) if data is not None else None, headers=headers)
@@ -346,6 +349,23 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(sum(row[turns_header.index('conversation_kind')] == 'scenario_dialogue' for row in turn_rows), 8)
                 self.assertEqual(len(tables['05_Prompt_Response_Pairs']), 2)
                 self.assertEqual(len(tables['07_Reflections']), 9)
+                with (patch.multiple(run, GOOGLE_SHEETS_ENABLED=True, ADMIN_KEY='synthetic-admin-key'),
+                      patch.object(run, 'sync_google_sheets', side_effect=GoogleSheetsSyncError('Google returned HTTP 401.')) as sync):
+                    self.assertEqual(request('POST', '/api/research/sheets/sync', cookie=demo_cookie, data={})[0], 403)
+                    status, data, _ = request('POST', '/api/submit', cookie=demo_cookie, data=record)
+                    self.assertEqual(status, 200)
+                    self.assertTrue(json.loads(data)['ok'])
+                    self.assertFalse(json.loads(data)['google_sheets']['synced'])
+                    self.assertIsNotNone(self.store.session_detail(record['session_code']))
+                    status, data, _ = request('POST', '/api/research/sheets/sync', data={}, admin_key='synthetic-admin-key')
+                    self.assertEqual(status, 502)
+                    self.assertIn('HTTP 401', json.loads(data)['error'])
+                    sync.side_effect = None
+                    sync.return_value = {'ok': True, 'sheet_count': 12, 'row_count': 30}
+                    status, data, _ = request('POST', '/api/research/sheets/sync', data={}, admin_key='synthetic-admin-key')
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(data)['sheet_count'], 12)
+                    self.assertEqual([row['session_code'] for row in sync.call_args.args[0]['sessions']], [record['session_code']])
                 adaptive = {'session_code': str(uuid.uuid4()), 'conversation_id': activity2['conversation_id'],
                             'client_version': run.ADAPTIVE_DIALOGUE_CLIENT_VERSION, 'answer': 'id submit samne', 'history': []}
                 status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=adaptive)
@@ -603,6 +623,18 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(len(payload['tables']['07_Reflections']), 13)
         self.assertIn('turn_id', payload['tables']['04_AI_Turns'][0])
         self.assertIn('final_ai_use_status', payload['tables']['08_AI_Summaries'][0])
+
+    def test_sheets_sync_diagnoses_web_app_permissions_and_rejected_secret(self):
+        self.load_fixtures()
+        url = 'https://script.google.com/macros/s/TEST_DEPLOYMENT/exec'
+        settings = (self.store.export_dataset(), url, 'synthetic-sheets-secret-123', 'synthetic-sheet')
+        blocked = HTTPError(url, 401, 'Unauthorized', None, None)
+        with patch('google_sheets_sync.urllib.request.urlopen', side_effect=blocked):
+            with self.assertRaisesRegex(GoogleSheetsSyncError, 'HTTP 401.*deployment access'):
+                sync_google_sheets(*settings)
+        with patch('google_sheets_sync.urllib.request.urlopen', return_value=io.BytesIO(b'{"ok":false,"error":"unauthorized"}')):
+            with self.assertRaisesRegex(GoogleSheetsSyncError, 'shared secret'):
+                sync_google_sheets(*settings)
 
     def test_google_sheets_sync_validates_destination_and_accepts_webhook_receipt(self):
         self.load_fixtures()

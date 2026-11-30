@@ -516,6 +516,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .ending-research details { border: 1px solid #c29de76b; border-radius: .75rem; background: #322244; }
 .ending-research summary { padding: .75rem .85rem; font-weight: 750; }
 .ending-research-content { padding: 0 .85rem .85rem; }
+.demo-save-code small { display: block; font-weight: 400; }
+.demo-save-code input { display: block; width: 100%; margin-top: .35rem; }
 .ending-research .status-line { margin: .65rem 0 0; color: #e6d6f4; font-size: .86rem; }
 .ending-research .status-line:empty { display: none; }
 .ending-finish { display: flex; justify-content: flex-end; margin-top: .85rem; }

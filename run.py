@@ -858,8 +858,11 @@ def save_demo_excel_snapshot():
 
 def sync_research_sheet():
     with SHEETS_SYNC_LOCK:
+        dataset = STORE.export_dataset(False)
+        if not dataset['sessions']:
+            raise GoogleSheetsSyncError('There are no saved sessions on this server to sync.')
         return sync_google_sheets(
-            STORE.export_dataset(False), GOOGLE_SHEETS_WEBHOOK_URL,
+            dataset, GOOGLE_SHEETS_WEBHOOK_URL,
             GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID,
         )
 
@@ -1105,7 +1108,8 @@ class Handler(SimpleHTTPRequestHandler):
                 try:
                     synced = sync_research_sheet()
                     sheets_result.update({'synced': True, 'sheet_count': synced['sheet_count'], 'row_count': synced['row_count']})
-                except GoogleSheetsSyncError:
+                except GoogleSheetsSyncError as error:
+                    print(f'Google Sheets sync failed: {error}', flush=True)
                     excel_warning = 'The Google Sheet could not be updated. The normalized record was preserved for researcher export and retry.'
             if not GOOGLE_SHEETS_ENABLED or not sheets_result['synced']:
                 try:
@@ -1123,6 +1127,14 @@ class Handler(SimpleHTTPRequestHandler):
             if not authorised(self.headers):
                 return self.send_json(403, {'error': 'Researcher authorisation required.'})
             try:
+                if route == '/api/research/sheets/sync':
+                    if not GOOGLE_SHEETS_ENABLED:
+                        return self.send_json(409, {'error': 'Google Sheets sync is disabled on this server.'})
+                    try:
+                        synced = sync_research_sheet()
+                    except GoogleSheetsSyncError as error:
+                        return self.send_json(502, {'error': str(error)})
+                    return self.send_json(200, synced)
                 if route == '/api/research/analyze':
                     if not ANALYSIS_ENABLED or APPROVED:
                         return self.send_json(409, {'error': 'Automated research analysis is disabled pending PI approval.'})

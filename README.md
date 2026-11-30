@@ -31,7 +31,7 @@ The fabricated fixtures cover a two-activity multi-prompt session, a labelled sc
 
 Maya and the academic assistant both use OpenAI with separate instructions. The default model is `gpt-4.1-mini`. If a request fails, participants can retry. The backend verifies submitted exchanges against signed model replies and discards the verification proofs before storage and export. Archived records retain their original provider and model labels.
 
-Set `OPENAI_API_KEY` in the server environment to enable live chat on the regular homepage. Public preview chat is rate-limited and does not save research records. Set `MASUL_DEMO_PASSWORD` (at least 16 characters) and append `#demo=YOUR_DEMO_CODE` to the homepage URL to test synthetic research submission. Set `MASUL_ADMIN_KEY` separately for the Researcher dashboard. [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-synthetic-demo)
+Set `OPENAI_API_KEY` in the server environment to enable rate-limited live chat on the regular homepage. Set `MASUL_DEMO_PASSWORD` (at least 16 characters) to test synthetic research submission. Append `#demo=YOUR_DEMO_CODE` to the homepage URL or enter the code in the privacy review at the end of a fictional run. Set `MASUL_ADMIN_KEY` separately for the Researcher dashboard. [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-synthetic-demo)
 
 **Ask AI** opens the current activity’s workspace chat from anywhere in that activity, including its reflection screen. Both views share the message draft and transcript. The submitted exchange is recorded once under the corresponding activity.
 

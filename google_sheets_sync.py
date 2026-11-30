@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import urllib.request
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from openpyxl import load_workbook
@@ -58,9 +59,15 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             result = json.load(response)
+    except HTTPError as error:
+        if error.code in (401, 403):
+            raise GoogleSheetsSyncError(f'Google blocked the Apps Script web app request (HTTP {error.code}). Check its deployment access.') from error
+        raise GoogleSheetsSyncError(f'Google returned HTTP {error.code} for the Apps Script request.') from error
     except Exception as error:
         raise GoogleSheetsSyncError(f'Google Sheets sync failed: {type(error).__name__}.') from error
     if not isinstance(result, dict) or result.get('ok') is not True:
+        if isinstance(result, dict) and result.get('error') == 'unauthorized':
+            raise GoogleSheetsSyncError('Apps Script rejected the shared secret. Check that both configured values match.')
         raise GoogleSheetsSyncError('Google Sheets webhook rejected the snapshot.')
     return {
         'ok': True,

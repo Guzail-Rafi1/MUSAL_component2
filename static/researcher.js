@@ -206,6 +206,16 @@
   document.querySelector('#researcherBtn').addEventListener('click', () => { dialog.showModal(); refresh(); });
   document.querySelector('#closeResearcher').addEventListener('click', () => dialog.close());
   document.querySelector('#refreshResearch').addEventListener('click', refresh);
+  document.querySelector('#syncResearchSheet').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    status('Syncing saved sessions to Google Sheets…');
+    try {
+      const result = await api('/api/research/sheets/sync', {method:'POST', body:'{}'});
+      status(`Google Sheets confirmed ${result.row_count} rows across ${result.sheet_count} tabs.`);
+    } catch (error) { status(error.message); }
+    finally { button.disabled = false; }
+  });
   document.querySelector('#analyzeResearch').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;

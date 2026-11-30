@@ -620,7 +620,36 @@ try {
   await click('#sendActivity2Dialogue');
   await waitFor('state.activities[1].dialogue.length === 1 && state.activities[1].dialogue[0].proof', 'public Activity 2 dialogue');
   assert.equal(await evaluate('publicPreview()'), true);
-  console.log('PASS normal link on mobile with Maya and both activity chats');
+  await setValue('activity2Message', 'I wouldnt mention it.');
+  await click('#sendActivity2Dialogue');
+  await waitFor('state.activities[1].dialogue.length === 2', 'public disclosure reply');
+  await setValue('activity2Message', 'I am unsure what the rules allow.');
+  await click('#sendActivity2Dialogue');
+  await waitFor('state.activities[1].dialogue.length === 3', 'public disclosure reasoning');
+  const previewCode = await evaluate(`(() => {
+    for (const activity of state.activities) {
+      activity.completion_status = 'complete';
+      activity.task_response = 'Fictional test response.';
+      activity.selfcheck = true;
+      activity.reflections = REFLECTIONS.map(() => 'Fictional test reflection.');
+    }
+    mountScene('COMPLETE');
+    return state.sessionCode;
+  })()`);
+  await click('#researchReview summary');
+  await check('finalCheck0', 'finalCheck1', 'finalCheck2');
+  await setValue('demoSaveCode', 'invalid-demo-code');
+  await click('#submitRecord');
+  await waitFor("document.querySelector('#submitStatus').textContent.includes('valid demo code')", 'invalid demo code response');
+  assert.equal(await evaluate('state.sessionCode'), previewCode);
+  await setValue('demoSaveCode', demoPassword);
+  await click('#submitRecord');
+  await waitFor('state.submitted', 'research save from normal link');
+  const previewDetail = await fetch(new URL(`/api/research/session?session_code=${previewCode}`, appUrl),
+    {headers: {'X-MASUL-Admin': adminKey}}).then((response) => response.json());
+  assert.equal(previewDetail.reflections.length, 8);
+  assert.equal(previewDetail.turns.length, 4);
+  console.log('PASS normal link on mobile with both activity chats and save from the existing session');
   for (let index = 0; index < routeCount; index++) {
     await navigate(index === 1 ? 390 : index === 2 ? 320 : 1440, index === 2 ? 700 : 900);
     assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);

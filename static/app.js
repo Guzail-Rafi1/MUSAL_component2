@@ -155,7 +155,7 @@ function renderBody(scene) {
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
         <p class="small-note" data-chat-ready hidden>Chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
         <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
-        <p class="small-note" data-preview-only hidden>The public preview does not save a research record.</p>
+        <p class="small-note" data-preview-only hidden>You can play the preview and choose whether to save a fictional demo record at the end.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
         ${check('eligibility', eligibilityLabel)}
         ${check('consent', consentCopy)}
@@ -306,17 +306,20 @@ function endingResultsMarkup() {
     <div class="ending-results-main">
       <dl class="ending-stats">${stats.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
       <p class="ending-results-note">A fictional, non-assessed journey through both MASUL activities.</p>
-      <div class="ending-research" data-preview-hidden>
+      <div class="ending-research">
         <details id="researchReview">
           <summary>Review privacy &amp; save research responses</summary>
           <div class="ending-research-content">
+            <label class="field-label demo-save-code" for="demoSaveCode" data-preview-only hidden>
+              Demo code <small>Enter the code from your private demo link to save this fictional run.</small>
+              <input id="demoSaveCode" type="password" autocomplete="off" maxlength="512">
+            </label>
             ${SHARED_CHECKS.map((label, index) => check(`finalCheck${index}`, label)).join('')}
             <div class="action-row">${button('Save research responses', 'submitRecord')}${button('Back to reflections', 'backReflection', 'button-secondary')}</div>
           </div>
         </details>
         <p id="submitStatus" class="status-line" role="status"></p>
       </div>
-      <p data-preview-only hidden>Your responses stay in this browser session.</p>
       <div class="ending-finish">${button('Finish &amp; Exit →', 'closeStudy')}</div>
     </div>
   </div>`;
@@ -1284,7 +1287,7 @@ function approvedResearchPayload() {
 }
 
 async function submitRecord(root) {
-  if (state.submitting || state.submitted || publicPreview()) return;
+  if (state.submitting || state.submitted) return;
   const status = $('#submitStatus', root);
   if (SHARED_CHECKS.some((_, index) => !$('#finalCheck' + index, root).checked)) {
     status.textContent = 'Complete the three privacy confirmations to save your research responses.';
@@ -1292,42 +1295,67 @@ async function submitRecord(root) {
   }
   const submit = $('#submitRecord', root);
   submit.disabled = true;
-  $('#backReflection', root).hidden = true;
+  const back = $('#backReflection', root);
+  back.hidden = true;
   state.submitting = true;
-  state.researchSaveAttempted = true;
-  status.textContent = 'Saving your research responses…';
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
   try {
+    if (publicPreview()) {
+      const input = $('#demoSaveCode', root);
+      if (!input.value || !await activateDemoAccess(input.value, controller.signal)) {
+        status.textContent = 'Enter a valid demo code to save these responses.';
+        input.focus();
+        return;
+      }
+      input.value = '';
+      state.previewRun = false;
+      state.status.demo_access = true;
+      updateDemoView(document);
+    }
+    if (activity2NeedsExchange(state.activities[1])) {
+      status.textContent = 'Complete one AI exchange for Activity 2, then choose Save research responses again.';
+      showActivityChat(state.activities[1]);
+      return;
+    }
+    state.researchSaveAttempted = true;
+    status.textContent = 'Saving your research responses…';
     const request = await fetch('/api/submit', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(approvedResearchPayload()), signal: controller.signal
     });
     const response = await request.json();
-    if (!request.ok || response.ok !== true || response.session_code !== state.sessionCode) {
-      throw new Error('The research save could not be confirmed.');
+    if (request.status === 403) {
+      state.status.demo_access = false;
+      updateDemoView(document);
+      throw new Error('Demo access expired. Enter your demo code and retry the save.');
     }
+    if (!request.ok || response.ok !== true || response.session_code !== state.sessionCode) {
+      throw new Error(response.error || 'The research save could not be confirmed.');
+    }
+    state.researchStored = true;
     const sheetsEnabled = state.status.google_sheets_sync_enabled || response.google_sheets?.enabled;
     if (sheetsEnabled && response.google_sheets?.synced !== true) {
-      throw new Error('Google Sheets sync could not be confirmed.');
+      throw new Error('Saved on the MASUL server. Google Sheets sync could not be confirmed.');
     }
     state.submitted = true;
     $('#researchReview', root).hidden = true;
-    status.textContent = 'Research record saved.';
+    status.textContent = sheetsEnabled ? 'Research record saved to Google Sheets.' : 'Research record saved.';
     $('#closeStudy', root).focus({preventScroll: true});
   } catch (error) {
-    submit.disabled = false;
     submit.textContent = 'Retry research save';
     status.textContent = `${error.name === 'AbortError' ? 'The research save timed out.' : error.message} You can retry.`;
   } finally {
     clearTimeout(timeout);
+    submit.disabled = state.submitted;
+    back.hidden = state.researchSaveAttempted;
     state.submitting = false;
   }
 }
 
 function requestExit() {
   if (state.submitting) return announce('Wait for the research save to finish.');
-  if (state.submitted || (current === 'COMPLETE' && publicPreview())) return leaveStudy();
-  $('#leaveMessage').textContent = state.researchSaveAttempted
+  if (state.submitted) return leaveStudy();
+  $('#leaveMessage').textContent = state.researchStored ? 'The record is saved on the MASUL server. Google Sheets sync is unconfirmed.' : state.researchSaveAttempted
     ? 'A research save was attempted. Its status is unconfirmed.'
     : 'Your unsent draft and responses will be discarded.';
   $('#confirmLeave').textContent = state.researchSaveAttempted ? 'Leave study' : 'Leave without submitting';
@@ -1337,6 +1365,7 @@ function requestExit() {
 function leaveStudy() {
   if (state.submitting) return announce('Wait for the submission confirmation.');
   if (state.submitted) state.exitSummary = 'Your research record was saved.';
+  else if (state.researchStored) state.exitSummary = 'Your research record was saved on the MASUL server. Google Sheets sync is unconfirmed.';
   else if (state.researchSaveAttempted) state.exitSummary = 'The research save was unconfirmed when you left.';
   else if (current === 'COMPLETE' && publicPreview()) state.exitSummary = 'Your preview is complete.';
   else if (state.fictionalSubmitted) state.exitSummary = 'You left before saving the research record.';
@@ -1356,9 +1385,10 @@ $('#mayaHelp').addEventListener('click', () => {
   openGuide(current, true);
 });
 $('#dismissGuide').addEventListener('click', () => closeGuide(true));
-bindAcademicChat(activityChatDialog, activeChatActivity);
-$('#activityChatButton').addEventListener('click', () => {
-  const activity = activeChatActivity();
+bindAcademicChat(activityChatDialog, () => state.activities[Number(activityChatDialog.dataset.activityChat) - 1]);
+$('#activityChatButton').addEventListener('click', () => showActivityChat(activeChatActivity()));
+
+function showActivityChat(activity) {
   if (!activity || activityChatDialog.open) return;
   activityChatDialog.dataset.activityChat = activity.id;
   $('#activityChatContext').textContent = `Activity ${activity.id} · ${ACTIVITIES[activity.id].name}`;
@@ -1368,7 +1398,7 @@ $('#activityChatButton').addEventListener('click', () => {
   updateDemoView(activityChatDialog);
   activityChatDialog.showModal();
   renderAcademicChat(activity);
-});
+}
 activityChatDialog.addEventListener('close', () => {
   if (activityChatDialog.open) return;
   delete activityChatDialog.dataset.activityChat;
@@ -1408,10 +1438,7 @@ async function refreshStatus() {
     history.replaceState(history.state, '', location.pathname + location.search);
     try {
       const invite = decodeURIComponent(inviteFragment);
-      const access = await fetch('/api/demo/access', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({invite})
-      });
-      accessGranted = access.ok;
+      accessGranted = await activateDemoAccess(invite);
     } catch { /* The public preview is still available. */ }
   }
   try {
@@ -1423,6 +1450,13 @@ async function refreshStatus() {
     if (!$('#mayaGuide').hidden) openGuide(current, false);
   } catch { /* The story still opens when the status endpoint is unreachable. */ }
   if (inviteFragment !== null && (!accessGranted || !state.status.demo_access)) announce('This private demo link could not be opened.');
+}
+
+async function activateDemoAccess(invite, signal) {
+  const response = await fetch('/api/demo/access', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({invite}), signal
+  });
+  return response.ok;
 }
 
 $('#studyRules').innerHTML = rules();

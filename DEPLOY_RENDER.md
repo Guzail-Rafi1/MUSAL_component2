@@ -69,6 +69,8 @@ For OpenAI, `/api/status` reports `model_connection: configured` after the serve
 
 ## After deployment
 
+- If Apps Script returns HTTP 401 or 403 to Render, open **Extensions → Apps Script → Deploy → Manage deployments**. Edit the web app to execute as the deploying account and allow anonymous access, shown as **Anyone**, if your Workspace permits it. The receiver still requires the configured shared secret. Keep the spreadsheet itself private. If the `/exec` URL changes, update `MASUL_GOOGLE_SHEETS_WEBHOOK_URL` in Render.
+- In **Researcher**, enter the researcher key and select **Retry Google Sheets sync** to sync sessions already received by the server. The count is confirmed by the Apps Script receiver.
 - Keep only one service instance while using the attached SQLite disk.
 - Do not share the Researcher key with participants.
 - Test synthetic records before any study use.
