@@ -1,8 +1,8 @@
 # MASUL: Between the Lines — Component 2
 
-MASUL Component 2 is a screen-by-screen campus story with a normalized research backend, locally hosted Qwen/Ollama chat, and adaptive audio. The participant chooses a fictional route through campus and completes two non-assessed AI activities.
+MASUL Component 2 is a screen-by-screen campus story with a normalized research backend, OpenAI chat, and adaptive audio. The participant chooses a fictional route through campus and completes two non-assessed AI activities.
 
-The participant flow runs from consent through the looping alarm, Maya’s messages, breakfast, transport and the library. Every scene has a short navigation tip. The side clock advances with the story and shows the fictional time remaining after the deadline reveal. It never blocks progress. The library dialogue opens Activity 1 directly in the laptop, with separate Assignment, Document, AI chat and Resources tabs. Each activity requires the fictional response and its four protocol reflections before final privacy review. AI chat is optional in the synthetic demo. Approved research mode requires a live exchange in each activity.
+The participant flow runs from consent through the looping alarm, Maya’s messages, breakfast, transport and the library. Every scene has a short navigation tip. The side clock advances with the story and shows the fictional time remaining after the deadline reveal. It never blocks progress. The library dialogue opens Activity 1 directly in the laptop, with separate Assignment, Document, AI chat and Resources tabs. Each activity requires the fictional response and its four protocol reflections before final privacy review. AI chat is optional in the synthetic demo. This deployment supports synthetic sessions only.
 
 Maya uses separate character and scene instructions. The phone and library chats before Activity 1 share recent messages held in browser memory. Those conversations, story selections and the fictional clock stay outside the research record. Navigation pop-ups explain controls and can be dismissed. When the participant sends a message to the Activity 1 assistant, the record retains the exact de-identified fictional draft context supplied with the prompt. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
 
@@ -25,13 +25,13 @@ To load the included deterministic examples:
 python scripts/seed_synthetic_demo.py
 ```
 
-The fixture includes a two-activity multi-prompt session, a clearly scripted session, and an incomplete/privacy-redacted session.
+The fabricated fixtures cover a two-activity multi-prompt session, a labelled scripted session, and an incomplete/privacy-redacted session.
 
-## Qwen and automated summaries
+## OpenAI chat and automated summaries
 
-Both chats use the configured local Ollama endpoint (`http://127.0.0.1:11434`) and model (`qwen2.5:3b`) by default. Start Ollama and install that model, or set `MASUL_OLLAMA_MODEL` to another local Qwen model. If generation fails, the participant sees a retry message and the attempt creates no exchange. Submitted AI turns are verified against signed live replies. Exchange proofs are discarded before storage and export. Earlier synthetic fixtures remain identifiable in the Researcher dashboard.
+Maya and the academic assistant both use OpenAI with separate instructions. The default model is `gpt-4.1-mini`. If a request fails, participants can retry. The backend verifies submitted exchanges against signed model replies and discards the verification proofs before storage and export. Archived records retain their original provider and model labels.
 
-For a synthetic demo on Render, a private link enables live OpenAI chat and submissions. The regular site link opens the story preview immediately. Follow the [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-private-synthetic-demo). Approved research mode requires local Qwen.
+Set `OPENAI_API_KEY` and `MASUL_DEMO_PASSWORD` (at least 16 characters) in the server environment before starting the app for private synthetic testing. Set `MASUL_ADMIN_KEY` to a separate value for the Researcher dashboard. The regular homepage opens the public story preview. Append `#demo=YOUR_DEMO_CODE` to open a private synthetic session with chat and submission access. Follow the [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-private-synthetic-demo).
 
 **Ask AI** opens the current activity’s workspace chat from anywhere in that activity, including its reflection screen. Both views share the message draft and transcript. The submitted exchange is recorded once under the corresponding activity.
 
@@ -39,14 +39,14 @@ After both reflections, the fictional campus portal accepts the Activity 1 repor
 
 Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. Maya discusses the participant’s advice, disclosure choice and reasoning. Clarification questions keep the conversation open, and reflection becomes available once those three points are covered. Written answers are available in the public preview and when live dialogue is unavailable. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. `03_Decisions` links only stated answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
 
-Research summary generation is disabled by default pending approval. Once the PI has approved local Qwen processing, enable it before starting the server:
+Research summary generation is disabled by default pending approval. For approved synthetic tests, enable OpenAI summary generation before starting the server:
 
 ```powershell
 $env:MASUL_ANALYSIS_ENABLED='1'
 python run.py
 ```
 
-Qwen receives only the saved, de-identified activity record. Its three summaries cite saved turn IDs and remain **AI-generated / pending researcher review**. If Qwen is unavailable, raw records remain unchanged and summary status becomes `pending_model_unavailable`; scripted text is never substituted.
+OpenAI receives only eligible saved, de-identified synthetic activity data for summaries. Summaries cite saved turn IDs and remain **AI-generated / pending researcher review**. If generation fails, the raw records remain intact and the summary stays pending.
 
 ## Researcher dashboard
 
@@ -58,7 +58,7 @@ Select **Researcher** in the footer. The dashboard provides:
 - privacy/inclusion review for each anonymous session;
 - complete and review-approved-only Excel exports.
 
-The review-approved export includes only sessions marked `privacy_review_status=approved` and `exclusion_status=included`. In an approved deployment, dashboard routes and export require `MASUL_ADMIN_KEY`; workbook files are written only to `MASUL_APPROVED_DIR`.
+The review-approved export includes only sessions marked `privacy_review_status=approved` and `exclusion_status=included`. Dashboard and export routes require the configured `MASUL_ADMIN_KEY`.
 
 ## Excel workbook
 
@@ -140,18 +140,9 @@ See [RESEARCH_DATA_MODEL.md](RESEARCH_DATA_MODEL.md) for the schema/coding contr
 
 The current Python/SQLite application is prepared for a **Render Web Service with a persistent disk**. See [DEPLOY_RENDER.md](DEPLOY_RENDER.md) for the exact Blueprint steps, secret values and post-deployment checks. Vercel and Cloudflare Workers are not drop-in targets for this version because their local filesystems are ephemeral; Cloudflare also requires a Worker/D1 architecture instead of this long-running Python server.
 
-## Approved-storage guard
+## Synthetic-only guard
 
-Do not use this until institutional approval and approved storage exist. When those conditions are satisfied, configuration requires both an existing approved directory and an administrative key:
-
-```powershell
-$env:MASUL_APPROVED='1'
-$env:MASUL_APPROVED_DIR='X:\approved-university-location'
-$env:MASUL_ADMIN_KEY='use-a-secret-from-approved-deployment-configuration'
-python run.py
-```
-
-Approved mode rejects scripted AI output and refuses to start without both controls. The project does not provision institutional infrastructure or assert ethics approval.
+Keep `MASUL_APPROVED=0`. The server rejects live research mode. A real study deployment requires its own university-approved storage and AI-processing arrangements.
 
 ## Tests
 
@@ -162,7 +153,7 @@ node --check static/app.js
 node --check static/researcher.js
 ```
 
-The browser branch test requires a local Chrome/Edge DevTools endpoint on port `9223`, a working local Qwen model, and a synthetic server with Google Sheets sync disabled. Run it against a separate demo data directory. Override the app and browser addresses with `MASUL_APP_URL` and `MASUL_CDP_URL` if needed.
+The browser branch test requires a local Chrome/Edge DevTools endpoint on port `9223`, a synthetic server with working OpenAI chat and Google Sheets sync disabled. Set the test process?s `MASUL_DEMO_PASSWORD` and `MASUL_ADMIN_KEY` to the test server?s values. Run it against a separate demo data directory. Override the app and browser addresses with `MASUL_APP_URL` and `MASUL_CDP_URL` if needed.
 
 ```powershell
 node tests/browser_story_test.mjs

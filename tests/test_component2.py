@@ -6,6 +6,7 @@ import sys
 import threading
 import unittest
 import uuid
+from email.message import Message
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -97,7 +98,7 @@ class Component2ResearchTests(unittest.TestCase):
             {'scene': 'library', 'role': 'assistant', 'content': 'I remember.'},
             {'scene': 'library', 'role': 'user', 'content': 'example@example.test'},
         ]
-        with patch.object(run, 'qwen_chat', return_value=('Maya: That clock was loud! Where are you now?', run.MODEL)) as model:
+        with patch.object(run, 'chat_reply', return_value=('Maya: That clock was loud! Where are you now?', run.OPENAI_MODEL)) as model:
             self.assertEqual(run.maya_reply('library', 'Remember the clock?', history), 'That clock was loud!')
         messages = model.call_args.args[0]
         self.assertIn('outside the library', messages[0]['content'])
@@ -111,40 +112,42 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(messages[-2]['content'], '[REDACTED EMAIL]')
         self.assertIn('I waited by the clock.', messages[-1]['content'])
         self.assertTrue(messages[-1]['content'].endswith('Reply to this latest face-to-face line:\nRemember the clock?'))
-        with patch.object(run, 'qwen_chat', return_value=('Something came up. I’ll explain in person.', run.MODEL)) as phone:
+        with patch.object(run, 'chat_reply', return_value=('Something came up. I’ll explain in person.', run.OPENAI_MODEL)) as phone:
             run.maya_reply('phone', 'What is this about?', history[:3])
         phone_context = phone.call_args.args[0][0]['content']
         self.assertNotIn(run.ACTIVITY_ONE_QUESTION, phone_context)
         self.assertIn('one short line with a quiet, urgent tone', phone_context)
         self.assertIn('Keep the reason and the deadline for the face-to-face conversation', phone_context)
         self.assertEqual(phone.call_args.args[0][-2]['content'], 'We can talk more when I meet you.')
-        with patch.object(run, 'qwen_chat', return_value=('Short answer.', run.MODEL)) as academic:
+        with patch.object(run, 'chat_reply', return_value=('Short answer.', run.OPENAI_MODEL)) as academic:
             run.academic_reply('What can I verify?', [], 2)
         self.assertNotIn('You are Maya', academic.call_args.args[0][0]['content'])
 
     def test_maya_corrects_an_invented_assignment_and_stale_meeting_cue(self):
         incorrect = 'It’s about literature. We can talk more about it when I meet you.'
-        with patch.object(run, 'chat_reply', return_value=(incorrect, run.MODEL)) as model:
+        with patch.object(run, 'chat_reply', return_value=(incorrect, run.OPENAI_MODEL)) as model:
             for question in ('which assignment?', 'no i mean what is the assignment about?'):
                 self.assertEqual(run.maya_reply('library', question, []),
                                  'It’s the short report about how AI can support learning without taking over your thinking.')
         self.assertEqual(model.call_count, 2)
 
-    def test_qwen_requires_a_complete_nonempty_reply(self):
-        incomplete = io.BytesIO(b'{"model":"qwen2.5:3b","done":false,"message":{"content":"Partial"}}')
-        with patch.object(run.urllib.request, 'urlopen', return_value=incomplete):
-            with self.assertRaises(ValueError):
-                run.qwen_chat([{'role': 'user', 'content': 'Test'}], 10, .2)
-
-    def test_model_status_explains_an_unreachable_render_loopback(self):
-        with patch.dict(run.os.environ, {'RENDER': 'true'}), patch.object(run, 'OLLAMA', 'http://127.0.0.1:11434'):
-            with patch.object(run.urllib.request, 'urlopen', side_effect=TimeoutError):
-                self.assertEqual(run.model_connection(), 'render_loopback')
-            with patch.object(run.urllib.request, 'urlopen', return_value=io.BytesIO(b'{"models":[]}')):
-                self.assertEqual(run.model_connection(), 'model_missing')
-            tags = io.BytesIO(json.dumps({'models': [{'name': run.MODEL}]}).encode())
-            with patch.object(run.urllib.request, 'urlopen', return_value=tags):
-                self.assertEqual(run.model_connection(), 'ready')
+    def test_openai_json_mode_requires_a_complete_reply(self):
+        with patch.multiple(run, OPENAI_API_KEY='test-token', DEMO_PASSWORD='test-synthetic-invite', APPROVED=False):
+            for finish in ('stop', 'length'):
+                answer = '{"evidence_turn_ids":[]}'
+                response = io.BytesIO(json.dumps({'model': run.OPENAI_MODEL, 'choices': [
+                    {'finish_reason': finish, 'message': {'content': answer}}
+                ]}).encode())
+                with patch.object(run.urllib.request, 'urlopen', return_value=response) as upstream:
+                    messages = [{'role': 'user', 'content': 'Return JSON.'}]
+                    if finish == 'stop':
+                        self.assertEqual(run.chat_reply(messages, 40, .1, json_mode=True), (answer, run.OPENAI_MODEL))
+                    else:
+                        with self.assertRaises(ValueError):
+                            run.chat_reply(messages, 40, .1, json_mode=True)
+                    payload = json.loads(upstream.call_args.args[0].data)
+                    self.assertEqual(payload['response_format'], {'type': 'json_object'})
+                    self.assertIs(payload['store'], False)
 
     def test_model_outage_does_not_generate_or_sign_a_fallback(self):
         from types import SimpleNamespace
@@ -157,8 +160,12 @@ class Component2ResearchTests(unittest.TestCase):
             }),
         ):
             results = []
-            handler = SimpleNamespace(path=route, read_json=lambda: payload, send_json=lambda status, value: results.append((status, value)))
-            with self.subTest(route=route), patch.object(run, model_call, side_effect=TimeoutError):
+            headers = Message()
+            headers['Content-Type'] = 'application/json'
+            handler = SimpleNamespace(path=route, headers=headers, read_json=lambda: payload,
+                                      send_json=lambda status, value: results.append((status, value)))
+            with (self.subTest(route=route), patch.object(run, 'has_demo_access', return_value=True),
+                  patch.object(run, model_call, side_effect=TimeoutError)):
                 run.Handler.do_POST(handler)
             self.assertEqual(results[0][0], 503)
             self.assertEqual(set(results[0][1]), {'error'})
@@ -184,7 +191,7 @@ class Component2ResearchTests(unittest.TestCase):
                 'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]
             }).encode())
 
-        with (patch.multiple(run, CHAT_PROVIDER='openai', OPENAI_API_KEY='unit-test-token',
+        with (patch.multiple(run, OPENAI_API_KEY='unit-test-token',
                              DEMO_PASSWORD=password, APPROVED=False, ADMIN_KEY='', STORE=self.store,
                              ANALYSIS_ENABLED=False, GOOGLE_SHEETS_ENABLED=False),
               patch.object(run, 'save_demo_excel_snapshot'),
@@ -327,7 +334,7 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertTrue(response['model'].startswith('gpt-'))
                 self.assertNotIn(adaptive['session_code'], json.dumps(posted))
                 with patch.object(run, 'APPROVED', True):
-                    with self.assertRaisesRegex(ValueError, 'requires local Qwen'):
+                    with self.assertRaisesRegex(ValueError, 'synthetic demo'):
                         run.normalise_payload(record)
             finally:
                 server.shutdown()
@@ -346,7 +353,7 @@ class Component2ResearchTests(unittest.TestCase):
 
         def send(text, generated):
             body = {'client_version': record['client_version'], 'history': activity['dialogue']}
-            with patch.object(run, 'chat_reply', side_effect=[(reply, run.MODEL) for reply in generated]):
+            with patch.object(run, 'chat_reply', side_effect=[(reply, run.OPENAI_MODEL) for reply in generated]):
                 run.Handler.adaptive_dialogue(handler, body, record['session_code'], activity['conversation_id'], text, 0)
             status, exchange = responses[-1]
             self.assertEqual(status, 200, exchange)
@@ -395,7 +402,7 @@ class Component2ResearchTests(unittest.TestCase):
         answers = {'advice': 'I would reread the draft.'}
         history = [{'role': 'assistant', 'content': run.ACTIVITY2_DILEMMA['disclosure']}]
         repeated_question = run.ACTIVITY2_WRITTEN_QUESTIONS['disclosure']
-        output = [('OTHER', run.MODEL), (repeated_question, run.MODEL)]
+        output = [('OTHER', run.OPENAI_MODEL), (repeated_question, run.OPENAI_MODEL)]
         with patch.object(run, 'chat_reply', side_effect=output):
             reply, _, model, evidence = run.adaptive_activity2_maya_reply('I am thinking.', answers, history,
                                                                           client_version=run.FOLLOWUP_DIALOGUE_CLIENT_VERSION)
@@ -405,16 +412,19 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(next_prompt, 'What would you say to the lecturer about the AI use?')
 
     def test_openai_cannot_run_in_approved_mode_or_without_demo_secrets(self):
-        with patch.multiple(run, CHAT_PROVIDER='openai', APPROVED=True):
+        with patch.multiple(run, APPROVED=True):
             with self.assertRaisesRegex(SystemExit, 'synthetic demo'):
                 run.initialise()
             with patch.object(run.urllib.request, 'urlopen') as upstream:
                 with self.assertRaises(ValueError):
-                    run.openai_chat([], 96, .5)
+                    run.chat_reply([], 96, .5)
                 upstream.assert_not_called()
-        with patch.multiple(run, CHAT_PROVIDER='openai', APPROVED=False, OPENAI_API_KEY='', DEMO_PASSWORD=''):
-            with self.assertRaisesRegex(SystemExit, 'OPENAI_API_KEY'):
-                run.initialise()
+        with patch.multiple(run, APPROVED=False, OPENAI_API_KEY='', DEMO_PASSWORD=''):
+            self.assertFalse(run.openai_configured())
+            with patch.object(run.urllib.request, 'urlopen') as upstream:
+                with self.assertRaises(ValueError):
+                    run.chat_reply([], 96, .5)
+                upstream.assert_not_called()
 
     def test_activity2_asks_a_neutral_follow_up_to_an_unclear_disclosure_reply(self):
         self.assertEqual(run.activity2_next_prompt(2, 'No idea yet.'), run.ACTIVITY2_DIALOGUE['why_unclear'])
@@ -453,7 +463,7 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual([item['ai_use_requirement_status'] for item in detail['summaries']], ['not_required_not_used'] * 2)
         self.assertFalse(any(row['issue_code'] in ('missing_student_prompt', 'missing_ai_response') for row in detail['quality']))
         with patch.object(run, 'APPROVED', True):
-            with self.assertRaisesRegex(ValueError, 'live AI exchange is required'):
+            with self.assertRaisesRegex(ValueError, 'synthetic demo'):
                 run.normalise_payload(record)
         record['client_version'] = run.REQUIRED_LIVE_CLIENT_VERSION
         with patch.object(run, 'APPROVED', False):
@@ -565,7 +575,7 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(len(analysis_input['turns']), 4)
         self.assertEqual(len(analysis_input['reflections']), 4)
 
-    def test_qwen_summary_is_evidence_checked_and_scripted_is_excluded(self):
+    def test_openai_summary_preserves_evidence_and_excludes_ineligible_sessions(self):
         self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
         valid = {
             'prompt_summary':'The student requested an explanation and then a plan.',
@@ -575,21 +585,30 @@ class Component2ResearchTests(unittest.TestCase):
             'assignment_comparison_summary':'The deterministic phrase measure is descriptive and does not establish authorship.',
             'evidence_turn_ids':['C2A1_SYNTHETIC_REAL_001-T1','C2A1_SYNTHETIC_REAL_001-T3']
         }
-        with patch('research_analysis._request', return_value=valid):
-            outcomes = research_analysis.analyze_pending(self.store, 'http://unused', 'qwen-test', self.fixtures[0]['session_code'], 1)
+        with patch.object(run, 'chat_reply', return_value=(json.dumps(valid), run.OPENAI_MODEL)) as generate:
+            outcomes = research_analysis.analyze_pending(self.store, generate, self.fixtures[0]['session_code'], 1)
+        self.assertIs(generate.call_args.kwargs['json_mode'], True)
         self.assertEqual(outcomes[0]['status'], 'generated')
         detail = self.store.session_detail(self.fixtures[0]['session_code'])
         summary = next(item for item in detail['summaries'] if item['activity_id'] == 1)
         self.assertEqual(summary['human_review_status'], 'pending')
-        self.assertEqual(summary['model_name'], 'qwen-test')
+        self.assertEqual(summary['model_name'], run.OPENAI_MODEL)
         invalid = dict(valid, evidence_turn_ids=['FABRICATED-TURN'])
         with self.assertRaises(ValueError):
             research_analysis.validate_summary(invalid, {'C2A1_SYNTHETIC_REAL_001-T1'})
 
-    def test_qwen_unavailable_keeps_raw_data_and_marks_pending(self):
+        session_code = self.fixtures[0]['session_code']
+        with self.store.connect() as connection:
+            connection.execute("UPDATE sessions SET mode='live', synthetic=0 WHERE session_code=?", (session_code,))
+            connection.commit()
+        with patch.object(run, 'chat_reply') as generate:
+            self.assertEqual(research_analysis.analyze_pending(self.store, generate, session_code, 2), [])
+            generate.assert_not_called()
+
+    def test_openai_unavailable_keeps_raw_data_and_marks_pending(self):
         self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
-        with patch('research_analysis._request', side_effect=OSError('offline')):
-            outcomes = research_analysis.analyze_pending(self.store, 'http://unused', 'qwen-test', self.fixtures[0]['session_code'], 2)
+        with patch.object(run, 'chat_reply', side_effect=OSError('offline')) as generate:
+            outcomes = research_analysis.analyze_pending(self.store, generate, self.fixtures[0]['session_code'], 2)
         self.assertEqual(outcomes[0]['status'], 'pending_model_unavailable')
         detail = self.store.session_detail(self.fixtures[0]['session_code'])
         self.assertEqual(len([turn for turn in detail['turns'] if turn['activity_id'] == 2]), 2)

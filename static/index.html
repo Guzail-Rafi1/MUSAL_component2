@@ -75,7 +75,7 @@
     </dl>
     <p class="activity1-guide-rule"><strong>Important:</strong> AI can support your learning, but don't ask it to write the entire final report for you.</p>
     <p>When you're done, continue to the reflection questions. Answer all four. This is not graded. Don't enter personal information or real coursework. <span data-preview-hidden>Your AI interactions will be recorded for research.</span></p>
-    <p id="activity1GuideProvider" class="small-note" hidden></p>
+    <p class="small-note" data-preview-hidden hidden>AI Chat uses OpenAI for text replies.</p>
     <p data-preview-only class="small-note" hidden>Live AI chat and recording are available through the private demo link.</p>
   </div>
   <form method="dialog"><button class="button-main">Got it</button></form>
@@ -97,7 +97,7 @@
 </dialog>
 <dialog id="researcherDialog" class="researcher-panel research-console">
   <button class="close-dialog" id="closeResearcher" aria-label="Close">×</button>
-  <header class="research-head"><div><p class="eyebrow">RESEARCHER WORKSPACE · COMPONENT 2</p><h2>Interactions, not identities.</h2><p>Synthetic/demo-only until PI approval. Automated summaries and codes are provisional review aids, never grades or misconduct findings.</p></div><label for="adminKey">Admin key<input id="adminKey" type="password" placeholder="Demo: leave blank" autocomplete="off"></label></header>
+  <header class="research-head"><div><p class="eyebrow">RESEARCHER WORKSPACE · COMPONENT 2</p><h2>Interactions, not identities.</h2><p>Synthetic/demo-only until PI approval. Automated summaries and codes are provisional review aids, never grades or misconduct findings.</p></div><label for="adminKey">Admin key<input id="adminKey" type="password" placeholder="Enter researcher key" autocomplete="off"></label></header>
   <nav class="research-actions" aria-label="Researcher actions"><button id="refreshResearch" class="button-secondary">Refresh</button><button id="analyzeResearch" class="button-secondary">Run automated summaries</button><button id="exportAllBtn" class="button-main">Export complete workbook</button><button id="exportApprovedBtn" class="button-secondary">Export review-approved only</button></nav>
   <p id="researchMessage" class="tiny" role="status"></p>
   <section><h3>Overview</h3><div id="researchMetrics" class="research-metrics"><p>Open through the Python server to load records.</p></div></section>

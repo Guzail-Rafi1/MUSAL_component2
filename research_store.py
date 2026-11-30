@@ -112,7 +112,7 @@ def activity_observation(activity, ai_use_required=None):
     if real_responses and scripted_responses:
         response_source = 'mixed_real_and_scripted'
     elif real_responses:
-        response_sources = {'real_openai' if turn.get('model', '').startswith('gpt-') else 'real_qwen'
+        response_sources = {'real_openai' if turn.get('model', '').startswith('gpt-') else 'historical_live_provider'
                             for turn in real_responses}
         response_source = response_sources.pop() if len(response_sources) == 1 else 'mixed_live_providers'
     elif scripted_responses:
@@ -578,13 +578,19 @@ class ResearchStore:
             return {'session_code': session_code, 'privacy_review_status': privacy_status, 'exclusion_status': exclusion_status}
 
     def pending_analysis(self, session_code=None, activity_id=None):
-        conditions = ["s.generation_status IN ('pending','pending_approval','pending_model_unavailable','error')", 's.observed_chatbot_use=1']
+        conditions = [
+            "s.generation_status IN ('pending','pending_approval','pending_model_unavailable','error')",
+            's.observed_chatbot_use=1', "n.mode='demo' AND n.synthetic=1 AND n.consent_status='consented'",
+            "n.privacy_review_status NOT IN ('rejected','changes_required')",
+            "n.exclusion_status NOT IN ('excluded','withdrawn')",
+        ]
         params = []
         if session_code:
             conditions.append('s.session_code=?'); params.append(session_code)
         if activity_id:
             conditions.append('s.activity_id=?'); params.append(int(activity_id))
-        sql = 'SELECT s.* FROM ai_summaries s WHERE ' + ' AND '.join(conditions) + ' ORDER BY s.session_code,s.activity_id'
+        sql = ('SELECT s.* FROM ai_summaries s JOIN sessions n ON n.session_code=s.session_code WHERE '
+               + ' AND '.join(conditions) + ' ORDER BY s.session_code,s.activity_id')
         with self.connect() as connection:
             return [dict(row) for row in connection.execute(sql, params).fetchall()]
 

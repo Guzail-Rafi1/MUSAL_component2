@@ -1,8 +1,7 @@
-"""Qwen-only, evidence-checked Component 2 research summaries."""
+"""Evidence-checked OpenAI summaries for Component 2 synthetic records."""
 from __future__ import annotations
 
 import json
-import urllib.request
 
 
 SYSTEM = """You support qualitative research coding. Summarise only the supplied
@@ -19,9 +18,9 @@ evidence_turn_ids. Each summary must be brief. Evidence IDs must come from the
 supplied turns. Mark uncertainty plainly."""
 
 
-def _request(ollama_url, model, research_input, timeout=75):
+def _request(generate, research_input):
     prompt = (
-        'Create the three requested research summaries. Prompt summary: describe requested '
+        'Create the requested research summaries. Prompt summary: describe requested '
         'functions and changes across turns. Output summary: describe assistance provided and '
         'observable verification-related issues without asserting a source is false. Interaction '
         'summary: describe sequence, follow-ups, explicit decisions, and neutral differences between '
@@ -32,18 +31,11 @@ def _request(ollama_url, model, research_input, timeout=75):
         'limitations. Do not estimate an AI-written percentage or make an authorship finding. JSON record follows:\n' +
         json.dumps(research_input, ensure_ascii=False, separators=(',', ':'))
     )
-    body = json.dumps({
-        'model': model, 'stream': False, 'format': 'json',
-        'messages': [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': prompt}],
-        'options': {'temperature': 0.1, 'num_predict': 650}
-    }).encode('utf-8')
-    request = urllib.request.Request(
-        ollama_url.rstrip('/') + '/api/chat', data=body,
-        headers={'Content-Type': 'application/json'}, method='POST'
+    text, model = generate(
+        [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': prompt}],
+        tokens=850, temperature=0.1, json_mode=True,
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        result = json.load(response)
-    return json.loads(result['message']['content'])
+    return json.loads(text), model
 
 
 def validate_summary(result, allowed_turn_ids):
@@ -59,13 +51,13 @@ def validate_summary(result, allowed_turn_ids):
         if not isinstance(result[field], str) or not result[field].strip() or len(result[field]) > 3000:
             raise ValueError(f'Invalid {field}.')
     evidence = result['evidence_turn_ids']
-    if not isinstance(evidence, list) or any(item not in allowed_turn_ids for item in evidence):
+    if not isinstance(evidence, list) or any(not isinstance(item, str) or item not in allowed_turn_ids for item in evidence):
         raise ValueError('Summary cited unknown conversation evidence.')
     result['evidence_turn_ids'] = list(dict.fromkeys(evidence))
     return result
 
 
-def analyze_pending(store, ollama_url, model, session_code=None, activity_id=None, limit=4):
+def analyze_pending(store, generate, session_code=None, activity_id=None, limit=4):
     """Generate only from real saved turns; never substitute scripted summaries."""
     outcomes = []
     for row in store.pending_analysis(session_code, activity_id)[:limit]:
@@ -77,14 +69,16 @@ def analyze_pending(store, ollama_url, model, session_code=None, activity_id=Non
             outcomes.append({'session_code': sid, 'activity_id': aid, 'status': 'error'})
             continue
         if any(turn['simulated'] for turn in turns if turn['role'] == 'ai'):
-            store.mark_summary(sid, aid, 'not_eligible_simulated', 'Scripted demo replies are never analysed as Qwen interactions.')
+            store.mark_summary(sid, aid, 'not_eligible_simulated', 'Scripted demo replies are excluded from automated analysis.')
             outcomes.append({'session_code': sid, 'activity_id': aid, 'status': 'not_eligible_simulated'})
             continue
         try:
-            result = validate_summary(_request(ollama_url, model, research_input), {turn['turn_id'] for turn in turns})
+            result, model = _request(generate, research_input)
+            result = validate_summary(result, {turn['turn_id'] for turn in turns})
+        except (OSError, ValueError, TypeError) as error:
+            store.mark_summary(sid, aid, 'pending_model_unavailable', f'OpenAI analysis pending: {type(error).__name__}.')
+            outcomes.append({'session_code': sid, 'activity_id': aid, 'status': 'pending_model_unavailable'})
+        else:
             store.save_summary(sid, aid, result, model)
             outcomes.append({'session_code': sid, 'activity_id': aid, 'status': 'generated'})
-        except Exception as error:
-            store.mark_summary(sid, aid, 'pending_model_unavailable', f'Qwen analysis pending: {type(error).__name__}.')
-            outcomes.append({'session_code': sid, 'activity_id': aid, 'status': 'pending_model_unavailable'})
     return outcomes

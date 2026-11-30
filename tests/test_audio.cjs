@@ -197,7 +197,6 @@ test('the laptop has four independent tabs and no study scoring', () => {
   for (const tab of ['brief', 'document', 'chat', 'resources']) assert.ok(appSource.includes(`id="panel-${tab}"`));
   assert.match(sceneSource, /choice\('Open laptop', 'A1_WORK'\)/);
   assert.doesNotMatch(sceneSource, /A1_INTRO/);
-  assert.match(appSource, /state\.status\.approved_storage_enabled && !activity\.turns\.some/);
   assert.match(appSource, /<textarea id="taskResponse/);
   assert.doesNotMatch(appSource, /splitTools|expandWorkspace|closeTool|workspaceObserver/);
   assert.match(appSource, /story.replaceChildren\(root\)/);
@@ -218,10 +217,10 @@ test('Activity 2 shows the unverified AI assignment and captures decision plus a
   assert.match(appSource, /This prefills Reflection 3/);
 });
 
-test('participant and researcher interfaces hide model branding', () => {
-  assert.doesNotMatch(htmlSource, /Qwen|Ollama/i);
-  assert.doesNotMatch(researcherSource, /Qwen|Ollama|\['model_name','Model'\]/i);
-  assert.doesNotMatch(appSource, /QWEN AI|QWEN AVAILABLE|Qwen runs locally|Response received from \$\{response\.model\}|Check Ollama/i);
+test('the guide names OpenAI while chats and dashboard omit exact model labels', () => {
+  assert.match(htmlSource, /AI Chat uses OpenAI/);
+  assert.doesNotMatch(researcherSource, /\['model_name','Model'\]/i);
+  assert.doesNotMatch(appSource, /Response received from \$\{response\.model\}/);
   assert.match(appSource, /AI assistant/);
   assert.match(htmlSource, /Synthetic demo/);
 });

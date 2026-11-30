@@ -13,7 +13,7 @@ The migration in `migrations/001_component2_research.sql` creates normalized SQL
 | `ai_turns` | one student or AI message, including the exact fictional document context supplied with a prompt | `turn_id`, `conversation_id`, `turn_number` |
 | `task_responses` | one fictional response per activity | `session_code`, `activity_id` |
 | `reflections` | one exact protocol question/answer | `session_code`, `activity_id`, `question_number` |
-| `ai_summaries` | deterministic AI-use observations, phrase-overlap measures, and five Qwen-generated activity summaries | `session_code`, `activity_id` |
+| `ai_summaries` | deterministic AI-use observations, phrase-overlap measures, and five OpenAI-generated activity summaries | `session_code`, `activity_id` |
 | `research_coding` | one provisional category suggestion | `coding_id`, `session_code`, `activity_id` |
 | `data_quality` | one missing/simulated/privacy issue | `quality_id`, optional `activity_id` |
 | `review_audit` | one researcher review change | entity type/ID and timestamp |
@@ -27,7 +27,7 @@ Foreign keys use cascading deletion only as a schema-integrity behavior. The app
 - `not_applicable`: the category does not apply to the record.
 - `skipped`: a participant explicitly skipped an optional step (when such a step exists).
 - `pending`: automated or human processing has not been completed.
-- `pending_model_unavailable`: Qwen analysis could not run; no summary was invented.
+- `pending_model_unavailable`: Automated summary generation could not run.
 
 ## Provisional coding
 
@@ -56,4 +56,4 @@ The intake flags incomplete sessions, missing prompts/replies/task responses/ref
 
 ## Summary constraints
 
-`research_analysis.py` uses only the locally configured Qwen endpoint. It sends the saved de-identified activity: activity metadata, all research-relevant decisions, chronological turns, fictional task response, four reflections, and the deterministic observation. It requires strict JSON, validates cited turn IDs against the database, preserves raw records, and never falls back to a scripted summary. Qwen produces prompt, output, interaction, observed-AI-use, and assignment-comparison summaries. Generated text is labelled and remains pending researcher review.
+`research_analysis.py` uses OpenAI through the same server-side connection as chat. It sends the eligible, saved, de-identified synthetic activity: activity metadata, all research-relevant decisions, chronological turns, fictional task response, four reflections, and the deterministic observation. It requires strict JSON, validates cited turn IDs against the database, preserves raw records, and never falls back to a scripted summary. OpenAI produces prompt, output, interaction, observed-AI-use, and assignment-comparison summaries. Generated text is labelled and remains pending researcher review.

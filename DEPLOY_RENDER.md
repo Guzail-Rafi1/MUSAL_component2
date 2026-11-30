@@ -22,10 +22,10 @@ Never commit either value to GitHub.
 1. Sign in to Render and connect the GitHub account that owns `Guzail-Rafi1/MUSAL_component2`.
 2. Select **New > Blueprint**.
 3. Choose the `MUSAL_component2` repository. Render detects `render.yaml`.
-4. During the initial Blueprint form, enter the two secret values requested for `MASUL_ADMIN_KEY` and `MASUL_GOOGLE_SHEETS_SECRET`.
+4. During the initial Blueprint form, enter the secret values for `MASUL_ADMIN_KEY`, `MASUL_GOOGLE_SHEETS_SECRET`, `OPENAI_API_KEY` and `MASUL_DEMO_PASSWORD`.
 5. Confirm the service uses the **Frankfurt** region, paid `0.5c-512mb` compute plan and the 1 GB persistent disk mounted at `/var/data`. A free service cannot attach the disk and is not safe for this SQLite snapshot workflow. Frankfurt is selected only for the nearby synthetic demo; the university must approve the region before any live research collection.
 6. Apply the Blueprint and wait for the health check at `/api/status` to pass.
-7. Open the generated `https://...onrender.com` URL and complete one synthetic session.
+7. Open the private synthetic demo link described below and complete one synthetic session.
 8. Confirm the Google workbook contains the normalized `01_Sessions` through `12_Overview` tabs.
 9. Open **Researcher**, enter `MASUL_ADMIN_KEY`, and confirm the synthetic session appears.
 
@@ -55,7 +55,6 @@ Open your existing **MUSAL_component2** service, then choose **Environment → A
 
 | Variable | Value |
 |---|---|
-| `MASUL_CHAT_PROVIDER` | `openai` |
 | `OPENAI_API_KEY` | A fresh API key created in your OpenAI project |
 | `MASUL_DEMO_PASSWORD` | A separate, randomly generated invite code of at least 16 characters. Use Render’s **Generate** button or keep your existing value. |
 | `MASUL_APPROVED` | `0` |
@@ -67,19 +66,6 @@ Try a fictional message to Maya and a fictional prompt in each activity. Use `MA
 The demo uses `gpt-4.1-mini` for both chats. OpenAI receives the fictional conversation and any Activity 1 draft context shared with the assistant. Use this configuration for synthetic testing only. The API key belongs in Render’s server environment. Keep it out of Git, browser code and shared messages. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
 
 For OpenAI, `/api/status` reports `model_connection: configured` after the server loads the settings. An actual chat reply confirms access. If the chat returns an error, the Render logs report the upstream HTTP status without the key or message. HTTP `401` usually indicates an invalid key. HTTP `429` can indicate depleted quota or a request limit.
-
-### Connect a private Ollama service
-
-Open the MASUL service in Render and select **Environment**. Add these values, then choose **Save and deploy**:
-
-| Variable | Value |
-|---|---|
-| `MASUL_OLLAMA_URL` | The base URL of your authorized private Ollama server as seen by Render, including `http://` or `https://`. Leave out `/api/chat`. |
-| `MASUL_OLLAMA_MODEL` | The exact model name installed on that server, for example `qwen2.5:3b`. |
-
-Open `/api/status` on the deployed site. A `model_connection` of `ready` means Render sees the selected installed model. `render_loopback` means it cannot reach Ollama at the hosting instance’s loopback address. `model_missing` means the server answered but lacks that model. `unreachable` means the configured server did not respond as expected. Then send a fictional test message to confirm generation.
-
-If Ollama runs only on your PC, use the local MASUL demo there. A Render service cannot reach your PC by setting its environment variable to `127.0.0.1`. Synthetic demo players can complete both activities without chat. Approved research sessions require live replies in both activities, using university-approved storage and processing.
 
 ## After deployment
 

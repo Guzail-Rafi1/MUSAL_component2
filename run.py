@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MASUL Component 2 local prototype: synthetic/demo-only by default."""
+"""MASUL Component 2 synthetic demo server."""
 from __future__ import annotations
 
 import argparse
@@ -33,15 +33,10 @@ STATIC = ROOT / 'static'
 HOST = os.environ.get('MASUL_HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT') or os.environ.get('MASUL_PORT', '8766'))
 APPROVED = os.environ.get('MASUL_APPROVED', '') == '1'
-APPROVED_DIR_SETTING = os.environ.get('MASUL_APPROVED_DIR', '').strip()
-APPROVED_DIR = Path(APPROVED_DIR_SETTING) if APPROVED and APPROVED_DIR_SETTING else None
 DATA_DIR_SETTING = os.environ.get('MASUL_DATA_DIR', '').strip()
 DATA_DIR = Path(DATA_DIR_SETTING) if DATA_DIR_SETTING else None
 ADMIN_KEY = os.environ.get('MASUL_ADMIN_KEY', '')
 EXCHANGE_KEY = hmac.digest(ADMIN_KEY.encode(), b'masul:live-exchange:v1', 'sha256') if ADMIN_KEY else secrets.token_bytes(32)
-MODEL = os.environ.get('MASUL_OLLAMA_MODEL', 'qwen2.5:3b')
-OLLAMA = os.environ.get('MASUL_OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
-CHAT_PROVIDER = os.environ.get('MASUL_CHAT_PROVIDER', 'ollama').strip().lower()
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '').strip()
 OPENAI_MODEL = 'gpt-4.1-mini'
 DEMO_PASSWORD = os.environ.get('MASUL_DEMO_PASSWORD', '')
@@ -55,8 +50,7 @@ GOOGLE_SHEETS_FLAG = os.environ.get('MASUL_GOOGLE_SHEETS_ENABLED', '').strip()
 GOOGLE_SHEETS_CONFIGURED = bool(GOOGLE_SHEETS_WEBHOOK_URL and len(GOOGLE_SHEETS_SECRET) >= 24 and GOOGLE_SHEETS_ID)
 GOOGLE_SHEETS_ENABLED = GOOGLE_SHEETS_FLAG == '1' or (GOOGLE_SHEETS_FLAG == '' and GOOGLE_SHEETS_CONFIGURED)
 PROTOCOL_VERSION = 'component2-protocol-v1.0-interface-adaptation-pending-pi-review'
-DB_PATH = ((APPROVED_DIR / 'masul_component2.sqlite3') if APPROVED_DIR else
-           ((DATA_DIR / 'masul_component2_demo.sqlite3') if DATA_DIR else (ROOT / '.tmp' / 'masul_component2_demo.sqlite3')))
+DB_PATH = (DATA_DIR or ROOT / '.tmp') / 'masul_component2_demo.sqlite3'
 DEMO_XLSX = ((DATA_DIR / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx') if DATA_DIR else
              (ROOT / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx'))
 EXPORT_LOCK = threading.Lock()
@@ -222,10 +216,6 @@ def _keys(record, allowed, label):
 def sign_exchange(session, activity, conversation, turn, prompt, draft, answer, model):
     data = json.dumps([session, activity, conversation, turn, prompt, draft, answer, model], ensure_ascii=False).encode()
     return hmac.digest(EXCHANGE_KEY, data, 'sha256').hex()
-
-
-def is_local_qwen(model):
-    return model.lower().startswith('qwen') and 'cloud' not in model.lower()
 
 
 def dialogue_text(value, limit):
@@ -426,7 +416,8 @@ def verify_exchanges(session, activity, proofs):
         if (prompt['role'] != 'user' or reply['role'] != 'assistant' or prompt['simulated'] or reply['simulated']
                 or prompt['turn_id'] != f'{conversation}-T{offset + 1}' or reply['turn_id'] != f'{conversation}-T{offset + 2}'
                 or reply['follow_up_to_turn_id'] != prompt['turn_id'] or prompt['follow_up_to_turn_id'] != previous_reply
-                or prompt['model'] != reply['model'] or not prompt['content'].strip() or not reply['content'].strip()
+                or prompt['model'] != reply['model'] or not reply['model'].startswith('gpt-')
+                or not prompt['content'].strip() or not reply['content'].strip()
                 or reply['document_context'] or proofs[offset]):
             raise ValueError('The live AI conversation record is inconsistent.')
         expected = sign_exchange(session, activity['id'], conversation, prompt['turn_id'], prompt['content'],
@@ -438,6 +429,8 @@ def verify_exchanges(session, activity, proofs):
 
 
 def normalise_payload(body):
+    if APPROVED:
+        raise ValueError('This build accepts synthetic demo submissions only.')
     if not isinstance(body, dict) or contains_forbidden_key(body):
         raise ValueError('Identifying, story-only, audio, grading, interview, and Component 3 fields are prohibited.')
     _keys(body, {'session_code','component2_consent','protocol_version','client_version','activities'}, 'session')
@@ -456,7 +449,7 @@ def normalise_payload(body):
     client_version = output['client_version']
     complete_study = client_version in COMPLETED_STUDY_CLIENTS
     live = client_version in LIVE_CLIENTS
-    dialogue_demo = not APPROVED and client_version in DIALOGUE_CLIENTS
+    dialogue_demo = client_version in DIALOGUE_CLIENTS
     if complete_study and len(activities) != 2:
         raise ValueError('Complete both activities before submitting.')
     conversation_ids = set()
@@ -473,7 +466,7 @@ def normalise_payload(body):
             raise ValueError('Each activity requires a separate anonymous conversation identifier.')
         conversation_ids.add(conversation)
         clean_activity = {
-            'id': aid, 'scenario': activity['scenario'], 'tool': str(activity.get('tool') or 'Qwen via Ollama')[:100],
+            'id': aid, 'scenario': activity['scenario'], 'tool': str(activity.get('tool') or 'OpenAI API')[:100],
             'conversation_id': conversation, 'completion_status': 'complete' if activity.get('completion_status') == 'complete' else 'incomplete',
             'decisions': [], 'turns': [], 'task_response': {}, 'reflections': [],
             'selfcheck': bool(activity.get('selfcheck')), 'redaction_count': int(activity.get('redaction_count') or 0)
@@ -513,7 +506,7 @@ def normalise_payload(body):
             clean_activity['redaction_count'] += count + document_count
             clean_activity['turns'].append({
                 'turn_id': str(turn.get('turn_id') or f'{conversation}-T{number}')[:180], 'role': role, 'content': content,
-                'model': str(turn.get('model') or MODEL)[:120], 'simulated': bool(turn.get('simulated')),
+                'model': str(turn.get('model') or OPENAI_MODEL)[:120], 'simulated': bool(turn.get('simulated')),
                 'follow_up_to_turn_id': str(turn.get('follow_up_to_turn_id') or '')[:180] or None,
                 'created_at': str(turn.get('created_at') or datetime.now(timezone.utc).isoformat(timespec='seconds'))[:50],
                 'redaction_count': int(turn.get('redaction_count') or 0) + count + document_count,
@@ -533,21 +526,13 @@ def normalise_payload(body):
             answer, count = redact_text(reflection.get('answer'), 6000)
             clean_activity['redaction_count'] += count
             clean_activity['reflections'].append({'answer': answer, 'redaction_count': int(reflection.get('redaction_count') or 0) + count})
-        if APPROVED and any(turn['simulated'] for turn in clean_activity['turns']):
-            raise ValueError('Scripted AI output cannot enter approved research storage.')
         if complete_study and clean_activity['completion_status'] != 'complete':
             raise ValueError('Complete both activities before submitting.')
-        ai_required = requires_ai_exchange(aid, client_version, approved=APPROVED)
+        ai_required = requires_ai_exchange(aid, client_version)
         if live and (ai_required or clean_activity['turns']):
             verify_exchanges(output['session_code'], clean_activity, proofs)
         if live:
-            models = [turn['model'] for turn in clean_activity['turns'] if turn['role'] == 'assistant']
-            tools = {'Qwen via Ollama' if is_local_qwen(model) else 'OpenAI API' for model in models}
-            if APPROVED and 'OpenAI API' in tools:
-                raise ValueError('Approved research requires local Qwen replies.')
-            clean_activity['tool'] = ' + '.join(sorted(tools)) or (
-                'OpenAI API' if CHAT_PROVIDER == 'openai' else 'Qwen via Ollama'
-            )
+            clean_activity['tool'] = 'OpenAI API'
         if clean_activity['completion_status'] == 'complete':
             if not live and ai_required:
                 strict_pair = complete_study
@@ -586,32 +571,17 @@ def model_history(history, budget):
     return list(reversed(messages))
 
 
-def qwen_chat(messages, tokens, temperature):
-    if not is_local_qwen(MODEL):
-        raise ValueError('A local Qwen model must be configured.')
-    settings = {
-        'model': MODEL, 'messages': messages, 'stream': False, 'keep_alive': '15m',
-        'options': {'temperature': temperature, 'num_predict': tokens, 'num_ctx': 4096}
-    }
-    if MODEL.lower().startswith('qwen3'):
-        settings['think'] = False
-    request = urllib.request.Request(OLLAMA + '/api/chat', data=json.dumps(settings).encode(),
-                                     headers={'Content-Type': 'application/json'}, method='POST')
-    with urllib.request.urlopen(request, timeout=120) as response:
-        result = json.load(response)
-    answer = result.get('message', {}).get('content')
-    model = result.get('model')
-    if (not isinstance(answer, str) or not answer.strip() or not isinstance(model, str) or len(model) > 120
-            or not is_local_qwen(model) or result.get('done') is not True):
-        raise ValueError('The local model did not return a complete reply.')
-    return answer.strip(), model
+def openai_configured():
+    return not APPROVED and bool(OPENAI_API_KEY) and len(DEMO_PASSWORD) >= 16
 
 
-def openai_chat(messages, tokens, temperature):
-    if APPROVED or CHAT_PROVIDER != 'openai' or not OPENAI_API_KEY or len(DEMO_PASSWORD) < 16:
+def chat_reply(messages, tokens, temperature, *, json_mode=False):
+    if not openai_configured():
         raise ValueError('OpenAI requires a private synthetic demo.')
     payload = {'model': OPENAI_MODEL, 'messages': messages, 'max_completion_tokens': tokens,
                'temperature': temperature, 'store': False}
+    if json_mode:
+        payload['response_format'] = {'type': 'json_object'}
     request = urllib.request.Request(
         'https://api.openai.com/v1/chat/completions', data=json.dumps(payload).encode(),
         headers={'Authorization': f'Bearer {OPENAI_API_KEY}', 'Content-Type': 'application/json'}, method='POST'
@@ -622,6 +592,8 @@ def openai_chat(messages, tokens, temperature):
     except HTTPError as error:
         print(f'OpenAI demo request failed (HTTP {error.code}).', flush=True)
         raise
+    if not isinstance(result, dict):
+        raise ValueError('OpenAI did not return a valid response.')
     choices = result.get('choices')
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise ValueError('OpenAI did not return a text reply.')
@@ -629,15 +601,11 @@ def openai_chat(messages, tokens, temperature):
     message = choice.get('message')
     answer = message.get('content') if isinstance(message, dict) else None
     model = result.get('model')
-    if (choice.get('finish_reason') not in ('stop', 'length') or not isinstance(answer, str) or not answer.strip()
+    finish_reasons = ('stop',) if json_mode else ('stop', 'length')
+    if (choice.get('finish_reason') not in finish_reasons or not isinstance(answer, str) or not answer.strip()
             or not isinstance(model, str) or len(model) > 120 or not model.startswith('gpt-')):
         raise ValueError('OpenAI did not return a text reply.')
     return answer.strip(), model
-
-
-def chat_reply(messages, tokens, temperature):
-    generate = openai_chat if CHAT_PROVIDER == 'openai' else qwen_chat
-    return generate(messages, tokens, temperature)
 
 
 def academic_reply(prompt, history=None, activity_id=1, document_context=''):
@@ -648,7 +616,7 @@ def academic_reply(prompt, history=None, activity_id=1, document_context=''):
               'request identifiers, or claim an unverified citation is authentic or false. Respond naturally to the student\'s exact prompt '
               'and do not steer them toward a preferred research decision. For reflection questions, clarify their wording. '
               'Leave the response in the student’s own words and never infer what they did.')
-    if int(activity_id) == 2 and not APPROVED:
+    if int(activity_id) == 2:
         system += '\n\nHere is the exact fictional answer shown in the workspace:\n' + ACTIVITY_TWO_DRAFT
     messages = [{'role': 'system', 'content': system}]
     messages.extend(model_history(history, max(1000, 6800 - len(prompt) - len(document_context))))
@@ -840,29 +808,8 @@ def adaptive_activity2_maya_reply(answer, answers, history, *, client_version=AD
     return reply, reply_count, model if reply else '', evidence
 
 
-def model_connection():
-    """Report connection state without returning the private model URL."""
-    if CHAT_PROVIDER == 'openai':
-        # Status is public for Render's health check. The first authenticated message tests generation.
-        return 'configured'
-    try:
-        with urllib.request.urlopen(OLLAMA + '/api/tags', timeout=.8) as response:
-            models = json.load(response)['models']
-        return 'ready' if any(item.get('name') == MODEL for item in models) else 'model_missing'
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        try:
-            host = urlsplit(OLLAMA).hostname
-        except ValueError:
-            return 'unreachable'
-        if os.environ.get('RENDER', '').lower() == 'true' and host in ('localhost', '127.0.0.1', '::1'):
-            return 'render_loopback'
-        return 'unreachable'
-
-
 def authorised(headers):
-    if not ADMIN_KEY:
-        return not APPROVED and CHAT_PROVIDER != 'openai'
-    return hmac.compare_digest(headers.get('X-MASUL-Admin', ''), ADMIN_KEY)
+    return bool(ADMIN_KEY) and hmac.compare_digest(headers.get('X-MASUL-Admin', ''), ADMIN_KEY)
 
 
 def sign_demo_access(expires):
@@ -870,7 +817,7 @@ def sign_demo_access(expires):
 
 
 def has_demo_access(headers):
-    if CHAT_PROVIDER != 'openai' or len(DEMO_PASSWORD) < 16:
+    if not openai_configured():
         return False
     try:
         cookie = SimpleCookie(headers.get('Cookie', '')).get(DEMO_COOKIE)
@@ -884,8 +831,6 @@ def has_demo_access(headers):
 
 def save_demo_excel_snapshot():
     """Keep a researcher-facing workbook; demo records are synthetic only."""
-    if APPROVED:
-        return None
     data = build_workbook(STORE.export_dataset(False), False)
     temporary = DEMO_XLSX.with_name('MASUL_Component2_snapshot.tmp.xlsx')
     temporary.parent.mkdir(parents=True, exist_ok=True)
@@ -934,18 +879,16 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         if parsed.path == '/api/status':
-            connection = model_connection()
-            return self.send_json(200, {'demo': not APPROVED, 'synthetic_only': not APPROVED,
-                                        'model': OPENAI_MODEL if CHAT_PROVIDER == 'openai' else MODEL,
-                                        'model_server_online': connection == 'ready', 'model_connection': connection,
-                                        'external_demo_chat': CHAT_PROVIDER == 'openai',
+            return self.send_json(200, {'demo': True, 'synthetic_only': True, 'model': OPENAI_MODEL,
+                                        'model_connection': 'configured' if openai_configured() else 'unconfigured',
+                                        'external_demo_chat': True,
                                         'demo_access': has_demo_access(self.headers),
-                                        'activity2_dialogue': None if APPROVED else {**ACTIVITY2_DIALOGUE, 'max_replies': ACTIVITY2_MAX_REPLIES},
-                                        'activity2_investigation': None if APPROVED else {**ACTIVITY2_INVESTIGATION, 'max_replies': ACTIVITY2_MAX_REPLIES},
-                                        'activity2_dilemma': None if APPROVED else {
+                                        'activity2_dialogue': {**ACTIVITY2_DIALOGUE, 'max_replies': ACTIVITY2_MAX_REPLIES},
+                                        'activity2_investigation': {**ACTIVITY2_INVESTIGATION, 'max_replies': ACTIVITY2_MAX_REPLIES},
+                                        'activity2_dilemma': {
                                             **ACTIVITY2_DILEMMA, 'max_replies': ACTIVITY2_DILEMMA_REPLIES,
                                             'written_questions': ACTIVITY2_WRITTEN_QUESTIONS},
-                                        'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': APPROVED,
+                                        'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': False,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):
             if not authorised(self.headers):
@@ -1004,27 +947,26 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path).path
-        if CHAT_PROVIDER == 'openai':
-            if self.headers.get_content_type() != 'application/json':
-                return self.send_json(415, {'error': 'An application/json request is required.'})
-            if route in ('/api/maya', '/api/ai', '/api/activity2/maya', '/api/submit') and not has_demo_access(self.headers):
-                return self.send_json(403, {'error': 'Open your private demo link for live chat and submission.'})
+        if self.headers.get_content_type() != 'application/json':
+            return self.send_json(415, {'error': 'An application/json request is required.'})
+        if route in ('/api/maya', '/api/ai', '/api/activity2/maya', '/api/submit') and not has_demo_access(self.headers):
+            return self.send_json(403, {'error': 'Open your private demo link for live chat and submission.'})
         try:
             body = self.read_json()
         except Exception:
             return self.send_json(400, {'error': 'Invalid request.'})
         if not isinstance(body, dict):
             return self.send_json(400, {'error': 'Invalid request.'})
-        if route == '/api/demo/access' and CHAT_PROVIDER == 'openai':
+        if route == '/api/demo/access':
             invite = body.get('invite')
-            if (len(DEMO_PASSWORD) < 16 or not isinstance(invite, str)
+            if (not openai_configured() or not isinstance(invite, str)
                     or not hmac.compare_digest(invite.encode(errors='surrogatepass'), DEMO_PASSWORD.encode())):
                 return self.send_json(403, {'error': 'This demo link is invalid.'})
             expires = int(time.time()) + DEMO_ACCESS_SECONDS
             cookie = (f'{DEMO_COOKIE}={expires}.{sign_demo_access(expires)}; Path=/api; '
                       f'Max-Age={DEMO_ACCESS_SECONDS}; HttpOnly; Secure; SameSite=Strict')
             return self.send_json(200, {'ok': True}, cookie=cookie)
-        if route == '/api/activity2/maya' and not APPROVED:
+        if route == '/api/activity2/maya':
             answer, answer_count = dialogue_text(body.get('answer'), 2000)
             session, conversation = (str(body.get(key, '')) for key in ('session_code', 'conversation_id'))
             step = body.get('step')
@@ -1105,7 +1047,7 @@ class Handler(SimpleHTTPRequestHandler):
                     sheets_result.update({'synced': True, 'sheet_count': synced['sheet_count'], 'row_count': synced['row_count']})
                 except GoogleSheetsSyncError:
                     excel_warning = 'The Google Sheet could not be updated. The normalized record was preserved for researcher export and retry.'
-            if not APPROVED and (not GOOGLE_SHEETS_ENABLED or not sheets_result['synced']):
+            if not GOOGLE_SHEETS_ENABLED or not sheets_result['synced']:
                 try:
                     save_demo_excel_snapshot()
                     excel_saved = True
@@ -1114,8 +1056,8 @@ class Handler(SimpleHTTPRequestHandler):
                     local_warning = 'The Excel fallback is open or unavailable. Close it and use Researcher > Export complete workbook.'
                     excel_warning = f'{excel_warning} {local_warning}'.strip() if excel_warning else local_warning
             if ANALYSIS_ENABLED and not result['duplicate']:
-                threading.Thread(target=analyze_pending, args=(STORE, OLLAMA, MODEL, payload['session_code']), daemon=True).start()
-            return self.send_json(200, {'ok': True, 'mode': 'approved' if APPROVED else 'demo', 'excel_saved': excel_saved,
+                threading.Thread(target=analyze_pending, args=(STORE, chat_reply, payload['session_code']), daemon=True).start()
+            return self.send_json(200, {'ok': True, 'mode': 'demo', 'excel_saved': excel_saved,
                                         'google_sheets': sheets_result, 'warning': excel_warning, **result})
         if route.startswith('/api/research/') or route == '/api/export':
             if not authorised(self.headers):
@@ -1124,7 +1066,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if route == '/api/research/analyze':
                     if not ANALYSIS_ENABLED:
                         return self.send_json(409, {'error': 'Automated research analysis is disabled pending PI approval.'})
-                    outcomes = analyze_pending(STORE, OLLAMA, MODEL, body.get('session_code'), body.get('activity_id'), limit=10)
+                    outcomes = analyze_pending(STORE, chat_reply, body.get('session_code'), body.get('activity_id'), limit=10)
                     return self.send_json(200, {'ok': True, 'outcomes': outcomes})
                 if route == '/api/research/coding/review':
                     return self.send_json(200, STORE.review_code(body.get('coding_id',''), body.get('status',''), body.get('reviewed_value'), body.get('note','')))
@@ -1133,10 +1075,6 @@ class Handler(SimpleHTTPRequestHandler):
                 if route == '/api/export':
                     approved_only = body.get('scope') == 'review_approved'
                     data = build_workbook(STORE.export_dataset(approved_only), approved_only)
-                    if APPROVED:
-                        filename = f'MASUL_Component2_{"APPROVED" if approved_only else "REVIEW_REQUIRED"}_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.xlsx'
-                        (APPROVED_DIR / filename).write_bytes(data)
-                        return self.send_json(200, {'ok': True, 'filename': filename, 'message': 'Workbook written to approved storage.'})
                     filename = 'MASUL_Component2_DEMO_APPROVED.xlsx' if approved_only else 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx'
                     if not approved_only:
                         with EXPORT_LOCK:
@@ -1151,20 +1089,13 @@ class Handler(SimpleHTTPRequestHandler):
 
 def initialise():
     global STORE
-    if CHAT_PROVIDER not in ('ollama', 'openai'):
-        raise SystemExit('MASUL_CHAT_PROVIDER must be ollama or openai.')
-    if CHAT_PROVIDER == 'openai':
-        if APPROVED:
-            raise SystemExit('OpenAI is only available in the synthetic demo. Use Ollama for approved research.')
-        if not OPENAI_API_KEY or len(DEMO_PASSWORD) < 16:
-            raise SystemExit('OpenAI requires OPENAI_API_KEY and a MASUL_DEMO_PASSWORD of at least 16 characters.')
-    if APPROVED and (not ADMIN_KEY or not APPROVED_DIR_SETTING or not APPROVED_DIR or not APPROVED_DIR.is_dir()):
-        raise SystemExit('Approved mode requires MASUL_ADMIN_KEY and an existing approved university-storage directory.')
+    if APPROVED:
+        raise SystemExit('This build supports synthetic demo data only. Participant research requires an approved deployment.')
     if DATA_DIR:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
     if GOOGLE_SHEETS_ENABLED and (not GOOGLE_SHEETS_WEBHOOK_URL or len(GOOGLE_SHEETS_SECRET) < 24 or not GOOGLE_SHEETS_ID):
         raise SystemExit('Google Sheets sync requires MASUL_GOOGLE_SHEETS_WEBHOOK_URL, MASUL_GOOGLE_SHEETS_SECRET (24+ characters), and MASUL_GOOGLE_SHEETS_ID.')
-    STORE = ResearchStore(DB_PATH, ROOT / 'migrations' / '001_component2_research.sql', 'live' if APPROVED else 'demo')
+    STORE = ResearchStore(DB_PATH, ROOT / 'migrations' / '001_component2_research.sql')
 
 
 def main():
@@ -1173,12 +1104,13 @@ def main():
     parser.add_argument('--approved-only', action='store_true', help='Export only privacy-approved/included sessions')
     args = parser.parse_args(); initialise()
     if args.export:
-        destination = (APPROVED_DIR / 'MASUL_Component2_export.xlsx') if APPROVED else DEMO_XLSX
-        destination.write_bytes(build_workbook(STORE.export_dataset(args.approved_only), args.approved_only))
-        print(f'Workbook written: {destination}'); return
-    print(f'\nMASUL Between the Lines — {"APPROVED CONFIGURATION" if APPROVED else "SYNTHETIC / DEMO ONLY"}')
+        DEMO_XLSX.write_bytes(build_workbook(STORE.export_dataset(args.approved_only), args.approved_only))
+        print(f'Workbook written: {DEMO_XLSX}'); return
+    print('\nMASUL Between the Lines — SYNTHETIC / DEMO ONLY')
     print(f'Open http://{HOST}:{PORT}/'); print(f'Database: {DB_PATH}')
-    print(f'Qwen analysis: {"enabled" if ANALYSIS_ENABLED else "disabled pending PI approval"}\n')
+    print('OpenAI chat: private demo enabled' if openai_configured()
+          else 'OpenAI chat: preview only. Set OPENAI_API_KEY and MASUL_DEMO_PASSWORD for live chat.')
+    print(f'OpenAI analysis: {"enabled" if ANALYSIS_ENABLED else "disabled pending PI approval"}\n')
     if GOOGLE_SHEETS_ENABLED:
         print('Google Sheets sync: enabled\n')
     else:

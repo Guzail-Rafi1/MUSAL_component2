@@ -17,6 +17,10 @@ services:
         value: "0"
       - key: MASUL_ANALYSIS_ENABLED
         value: "0"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: MASUL_DEMO_PASSWORD
+        sync: false
       - key: MASUL_ADMIN_KEY
         sync: false
       - key: MASUL_GOOGLE_SHEETS_ENABLED

@@ -38,7 +38,7 @@ function newActivity(id) {
 
 const state = {
   sessionCode: randomId(), consent: false, activities: [newActivity(1), newActivity(2)],
-  status: {demo: true, model_server_online: false}, submitted: false, submitting: false,
+  status: {demo_access: false}, submitted: false, submitting: false,
   fictionalSubmitted: false, researchSaveAttempted: false, notices: new Set(), maya: []
 };
 let current = null;
@@ -50,11 +50,9 @@ const button = (label, id, kind = 'button-main') => `<button type="button" class
 const rules = () => `<ul class="study-rules">${STUDY_RULES.map((rule) => `<li>${html(rule)}</li>`).join('')}</ul>`;
 const avatar = () => '<span class="maya-avatar" aria-hidden="true">M</span>';
 const check = (id, label, checked = false) => `<label class="study-check"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''}><span>${html(label)}</span></label>`;
-const publicPreview = () => state.previewRun || (state.status.external_demo_chat && !state.status.demo_access);
+const publicPreview = () => state.previewRun || !state.status.demo_access;
 const consentCopy = 'I have read the participant information, understand participation is voluntary and non-assessed, and consent to the Component 2 activities and submission of the de-identified interaction records.';
-const eligibilityLabel = () => state.status.synthetic_only
-  ? 'I confirm I am 18 or older and a higher-education student, or I am testing the demo using fictional data only.'
-  : 'I confirm I am 18 or older and a higher-education student.';
+const eligibilityLabel = 'I confirm I am 18 or older and a higher-education student, or I am testing the demo using fictional data only.';
 
 function announce(message) {
   const toast = $('#toast');
@@ -158,7 +156,7 @@ function renderBody(scene) {
         <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
         <p class="small-note" data-preview-only hidden>Your responses stay in this browser session. Live chat and submissions are available through the private demo link.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
-        ${check('eligibility', eligibilityLabel())}
+        ${check('eligibility', eligibilityLabel)}
         ${check('consent', consentCopy)}
         <div class="action-row">${button('Enter the story', 'startStory')}${button('Back', 'backHome', 'button-secondary')}</div>`;
     case 'alarm':
@@ -172,7 +170,7 @@ function renderBody(scene) {
     case 'scenario':
       return `<p class="assignment-lead">${html(ACTIVITIES[scene.activity].brief)}</p>
         ${scene.activity === 2 ? fictionalAnswer() : ''}${protocolCard(scene.activity)}
-        <p class="small-note">Choose where you want to start. You can switch tools at any time.${state.status.approved_storage_enabled ? ' Both activities include a live AI exchange.' : ' AI chat is optional in this demo.'}</p>${choices(scene)}`;
+        <p class="small-note">Choose where you want to start. You can switch tools at any time. AI chat is optional in this demo.</p>${choices(scene)}`;
     case 'a2-discuss':
       return activity2DialogueMarkup();
     case 'workspace':
@@ -752,7 +750,7 @@ function workspaceMarkup(id) {
       <div class="laptop-screen">
         ${dilemma ? '' : briefPanel + documentPanel}
         <section id="panel-chat" data-activity-chat="${id}" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.${state.status.approved_storage_enabled ? '' : ' Chat is optional in this demo.'}</p>
+          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details. Chat is optional in this demo.</p>
           <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link. ${dilemma ? 'You can read Maya’s answer and continue to her questions.' : 'Use Document to continue the preview.'}</p>
           <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-preview-hidden></div>
           <form class="chat-compose" data-chat-form data-preview-hidden>
@@ -866,9 +864,6 @@ function setupWorkspace(root, scene, signal) {
     } else if (IDENTIFIER.test(activity.task_response) || IDENTIFIER.test(disclosure?.value || '')) {
       status.textContent = 'Remove possible identifying information from your response.';
       select('document', true);
-    } else if (state.status.approved_storage_enabled && !activity.turns.some((turn) => turn.exchange_proof)) {
-      status.textContent = activity.pending ? 'Wait for your current AI reply.' : 'This research activity needs a live AI reply.';
-      select('chat', true);
     } else {
       activity.task_response = activity.task_response.trim();
       mountScene(`A${id}_REFLECTION`);
@@ -1170,9 +1165,8 @@ $('#activityChatButton').addEventListener('click', () => {
   if (!activity || activityChatDialog.open) return;
   activityChatDialog.dataset.activityChat = activity.id;
   $('#activityChatContext').textContent = `Activity ${activity.id} · ${ACTIVITIES[activity.id].name}`;
-  const provider = state.status.external_demo_chat ? 'Powered by OpenAI. ' : '';
   const draftNotice = activity.id === 1 ? ' Sending includes up to 6,000 characters of your fictional draft.' : '';
-  $('#activityChatNotice').textContent = `${provider}Use fictional details only. Prompts and replies are included if you submit.${draftNotice}`;
+  $('#activityChatNotice').textContent = `Powered by OpenAI. Use fictional details only. Prompts and replies are included if you submit.${draftNotice}`;
   updateDemoView(activityChatDialog);
   activityChatDialog.showModal();
   renderAcademicChat(activity);
@@ -1199,16 +1193,8 @@ function updateDemoView(root) {
   const preview = publicPreview();
   root.querySelectorAll('[data-preview-only]').forEach((element) => { element.hidden = !preview; });
   root.querySelectorAll('[data-preview-hidden]').forEach((element) => { element.hidden = Boolean(preview); });
-  root.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = preview || !state.status.demo_access; });
+  root.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = preview; });
   root.querySelectorAll('[data-activity2-record-notice]').forEach((notice) => { notice.hidden = preview || !state.status.activity2_dilemma; });
-  const guideProvider = $('#activity1GuideProvider', root);
-  if (guideProvider) {
-    const provider = state.status.external_demo_chat ? 'OpenAI' : state.status.model_server_online ? 'Qwen' : '';
-    guideProvider.hidden = preview || !provider;
-    guideProvider.textContent = provider ? `AI Chat uses ${provider} for text replies.` : '';
-  }
-  const eligibilityCopy = $('#eligibility + span', root);
-  if (eligibilityCopy) eligibilityCopy.textContent = eligibilityLabel();
   const consentLabel = $('#consent + span', root);
   if (consentLabel) consentLabel.textContent = preview
     ? 'I understand that this preview is voluntary and non-assessed, and I will use fictional content only.'
@@ -1231,8 +1217,8 @@ async function refreshStatus() {
   try {
     const response = await fetch('/api/status');
     if (response.ok) state.status = await response.json();
-    $('#connectionStatus').textContent = publicPreview() ? 'Preview' : state.status.demo ? 'Demo' : 'Component 2';
-    $('#footerMode').textContent = publicPreview() ? 'MASUL · Public preview' : state.status.demo ? 'MASUL · Synthetic demo' : 'MASUL · Component 2';
+    $('#connectionStatus').textContent = publicPreview() ? 'Preview' : 'Demo';
+    $('#footerMode').textContent = publicPreview() ? 'MASUL · Public preview' : 'MASUL · Synthetic demo';
     updateDemoView(document);
     if (!$('#mayaGuide').hidden) openGuide(current, false);
   } catch { /* The story still opens when the status endpoint is unreachable. */ }

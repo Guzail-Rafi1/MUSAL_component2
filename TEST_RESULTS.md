@@ -1,19 +1,24 @@
-# Test results — 19 November 2026
+# Test results
+
+## OpenAI provider cleanup — 30 November 2026
+
+- Passed 24 Python tests and 12 JavaScript tests. Coverage includes private demo access, separate chat records, model provenance, summary evidence and preserving raw data when generation fails.
+- Three complete Chrome routes passed at desktop and mobile widths with simulated OpenAI responses and Google Sheets sync disabled. They covered optional academic chat, eight reflections, the fictional finale, save retry, withdrawal and researcher access.
 
 ## Dialogue, story clock and side guide — 27 November 2026
 
-- 19 Python tests and 12 JavaScript tests passed, including repeating the alarm, stopping it on the phone transition, and distinguishing Ollama deployment failures.
-- Four Chrome journeys covered the new speech and thought bubbles, the clock and guide, and opening Activity 1 directly in the laptop. One used live Qwen in both activities and exchanged multiple messages with Maya. Three skipped AI entirely. Each reached the final screen with eight reflections.
+- 19 Python tests and 12 JavaScript tests passed, including repeating the alarm, stopping it on the phone transition, and distinguishing deployment failures with the previous local model.
+- Four Chrome journeys covered the new speech and thought bubbles, the clock and guide, and opening Activity 1 directly in the laptop. One used the previous local model in both activities and exchanged multiple messages with Maya. Three skipped AI entirely. Each reached the final screen with eight reflections.
 
 ## Previous layout with optional demo chat — 26 November 2026
 
 - 18 Python tests and 11 JavaScript tests passed. The v5 demo accepts two completed activities with zero chat turns, while approved mode still requires live exchanges. Submitted replies still require valid proofs.
-- Chrome passed four complete routes through the restored story and tabbed workspace at desktop and mobile widths. One route used real Qwen for Maya on the phone and at the library, plus both academic conversations. Three routes continued through both activities without chat. All four saved eight reflections and the privacy confirmations.
+- Chrome passed four complete routes through the restored story and tabbed workspace at desktop and mobile widths. One route used the previous local model for Maya on the phone and at the library, plus both academic conversations. Three routes continued through both activities without chat. All four saved eight reflections and the privacy confirmations.
 
-## Live Qwen and interactive workspace — 26 November 2026
+## Local model and interactive workspace — 26 November 2026
 
 - 17 Python research tests and 11 JavaScript tests passed, including outage responses, verification of live exchanges, and exclusion of optional workspace events.
-- Headless Chrome completed three first-time journeys at 1440px, 390px and 320px with the installed local Qwen model. Tests covered the phone alarm and 8:05 reveal, notification flow, both travel choices, Maya recalling a fictional detail across scenes, AI-first and document-first work, formatting, split view, resizing, closing and reopening, and retry after a simulated connection error.
+- Headless Chrome completed three first-time journeys at 1440px, 390px and 320px with the previous local model. Tests covered the phone alarm and 8:05 reveal, notification flow, both travel choices, Maya recalling a fictional detail across scenes, AI-first and document-first work, formatting, split view, resizing, closing and reopening, and retry after a simulated connection error.
 - The completed synthetic submissions contained two separate real AI conversations per session, linked follow-up turns where sent, eight reflections, and the required privacy confirmations. Optional draft sharing was verified. Maya’s messages, proof fields and workspace events were absent from the researcher records. Google Sheets sync was disabled during these runs.
 
 ## Screen-based redesign — 26 November 2026
@@ -38,7 +43,7 @@ All checks below passed against the local synthetic/demo configuration on `http:
 `python -m unittest discover -s tests -v`
 
 - 12/12 passed.
-- Covered SQLite foreign keys and chronological turns; two linked activities; exact four-question reflections; incomplete records; identifier redaction; story/audio field exclusion; Qwen summary evidence validation; unavailable-Qwen pending state; preservation of raw turns; audited code review; approved-only filtering; formula-injection escaping; exact 12-sheet workbook; Google Sheets snapshot parity and webhook receipt handling; absence of grading/Component 3 coding; the initial-independent-to-chatbot observation with descriptive assignment/AI phrase overlap; and a complete Activity 2 record with no optional prompt or missing-AI warning.
+- Covered SQLite foreign keys and chronological turns; two linked activities; exact four-question reflections; incomplete records; identifier redaction; story/audio field exclusion; summary evidence validation; model-unavailable pending state; preservation of raw turns; audited code review; approved-only filtering; formula-injection escaping; exact 12-sheet workbook; Google Sheets snapshot parity and webhook receipt handling; absence of grading/Component 3 coding; the initial-independent-to-chatbot observation with descriptive assignment/AI phrase overlap; and a complete Activity 2 record with no optional prompt or missing-AI warning.
 
 ## Audio/static tests
 
@@ -80,7 +85,7 @@ The live `/api/export` response opened successfully with `openpyxl` and containe
 
 The same export contained 8 normalized AI-use observations in `08_AI_Summaries`: all 4 Activity 1 records met their required prompt/response record, 3 Activity 2 records used the optional chatbot, and 1 Activity 2 record was marked `not_required_not_used`. The 2 Activity 1 routes that selected “Start it myself” were classified as `initial_independent_then_chatbot`. Every academic option remained sequenced in `selected_options_json`; phrase comparison remains unavailable when no AI response exists and always carries the warning that overlap is not proof of copying or AI authorship.
 
-The local Qwen endpoint was also tested with the exact vague prompt `i have assignment help me understand`. It returned a task-aware explanation of the known fictional short-report assignment and three starting approaches, without asking for the student’s subject or replaying the fixed protocol as a student message. The exact fictional document context supplied with each prompt is now retained in the normalized turn record and both Excel conversation views.
+The previous local model endpoint was also tested with the exact vague prompt `i have assignment help me understand`. It returned a task-aware explanation of the known fictional short-report assignment and three starting approaches, without asking for the student’s subject or replaying the fixed protocol as a student message. The exact fictional document context supplied with each prompt is now retained in the normalized turn record and both Excel conversation views.
 
 ## Limits
 

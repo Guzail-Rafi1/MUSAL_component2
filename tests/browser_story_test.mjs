@@ -5,6 +5,11 @@ import {join} from 'node:path';
 
 const cdpBase = process.env.MASUL_CDP_URL || 'http://127.0.0.1:9223';
 const appUrl = process.env.MASUL_APP_URL || 'http://127.0.0.1:8766/';
+const demoPassword = process.env.MASUL_DEMO_PASSWORD;
+const adminKey = process.env.MASUL_ADMIN_KEY;
+assert.ok(demoPassword && adminKey, 'Set the synthetic test server’s demo password and researcher key');
+const privateUrl = new URL(appUrl);
+privateUrl.hash = 'demo=' + encodeURIComponent(demoPassword);
 const screenshots = process.env.MASUL_SCREENSHOTS;
 const routeCount = Number(process.env.MASUL_TEST_PATHS || 2);
 const ADVICE = [
@@ -17,10 +22,11 @@ const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
 const status = await fetch(new URL('/api/status', appUrl)).then((response) => response.json());
 assert.equal(status.synthetic_only, true, 'Browser tests submit fictional data only');
 assert.equal(status.google_sheets_sync_enabled, false, 'Disable Google Sheets sync for browser tests');
-const invalidCue = await fetch(new URL('/api/maya', appUrl), {
+assert.equal(status.model_connection, 'configured', 'Configure OpenAI on the synthetic test server');
+const publicChat = await fetch(new URL('/api/maya', appUrl), {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({cue: 'phone', message: 'unexpected field'})
 });
-assert.equal(invalidCue.status, 400);
+assert.equal(publicChat.status, 403);
 
 const targets = await fetch(`${cdpBase}/json/list`).then((response) => response.json());
 const page = targets.find((item) => item.type === 'page');
@@ -102,9 +108,11 @@ async function check(...ids) {
 }
 
 async function navigate(width, height) {
+  await command('Page.navigate', {url: 'about:blank'});
+  await command('Page.navigate', {url: privateUrl.href});
+  await waitFor("document.readyState === 'complete' && document.querySelector('.screen-home') && state.status.demo_access", 'private demo landing screen');
   await command('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: width < 600});
-  await command('Page.navigate', {url: appUrl});
-  await waitFor("document.readyState === 'complete' && document.querySelector('.screen-home')", 'new landing screen');
+  await waitFor('innerWidth === ' + width, 'test viewport width');
   await screen('P00');
 }
 
@@ -573,7 +581,7 @@ try {
     const sessionCode = await finishStory(index);
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
-    const detail = await fetch(detailURL).then((response) => response.json());
+    const detail = await fetch(detailURL, {headers: {'X-MASUL-Admin': adminKey}}).then((response) => response.json());
     assert.equal(detail.session.client_version, 'story-client-v11');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
@@ -589,7 +597,7 @@ try {
     }
     assert.equal(detail.decisions.find((decision) => decision.decision_type === 'stated_advice').selected_option_label, ADVICE[index % ADVICE.length]);
     assert.equal(detail.turns.length, index === 0 ? 6 : 0);
-    assert.ok(detail.turns.every((turn) => !turn.simulated && /^qwen/i.test(turn.model_name)));
+    assert.ok(detail.turns.every((turn) => !turn.simulated && /^gpt-/.test(turn.model_name)));
     assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 1 : 0);
     assert.equal(detail.turns.some((turn) => turn.document_context), index === 0);
     assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint|fictionalSubmitted|AI and Learning\.docx/i);
@@ -609,6 +617,8 @@ try {
   await screen('LEFT');
   assert.match(await evaluate("document.querySelector('#LEFT').textContent"), /Nothing was submitted/);
   await click('#researcherBtn');
+  await setValue('adminKey', adminKey);
+  await click('#refreshResearch');
   await waitFor(`document.querySelectorAll('#researchSessions .session-button').length >= ${routeCount}`, 'saved researcher records');
   assert.deepEqual(runtimeErrors, []);
   console.log('PASS withdrawal and researcher access, with no uncaught browser errors');
