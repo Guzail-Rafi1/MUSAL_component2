@@ -11,6 +11,7 @@ import secrets
 import threading
 import time
 import urllib.request
+from collections import deque
 from datetime import datetime, timezone
 from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -44,6 +45,11 @@ OPENAI_MODEL = 'gpt-4.1-mini'
 DEMO_PASSWORD = os.environ.get('MASUL_DEMO_PASSWORD', '')
 DEMO_COOKIE = 'masul_demo_access'
 DEMO_ACCESS_SECONDS = 24 * 60 * 60
+CHAT_ROUTES = ('/api/maya', '/api/ai', '/api/activity2/maya')
+PUBLIC_CHAT_PER_HOUR = 100
+PUBLIC_CHAT_ATTEMPTS = deque()
+PUBLIC_CHAT_LOCK = threading.Lock()
+PUBLIC_CHAT_SLOTS = threading.BoundedSemaphore(4)
 ANALYSIS_ENABLED = os.environ.get('MASUL_ANALYSIS_ENABLED', '') == '1'
 GOOGLE_SHEETS_ID = os.environ.get('MASUL_GOOGLE_SHEETS_ID', '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du').strip()
 GOOGLE_SHEETS_WEBHOOK_URL = os.environ.get('MASUL_GOOGLE_SHEETS_WEBHOOK_URL', '').strip()
@@ -567,12 +573,12 @@ def model_history(history, budget):
 
 
 def openai_configured():
-    return not APPROVED and bool(OPENAI_API_KEY) and len(DEMO_PASSWORD) >= 16
+    return not APPROVED and bool(OPENAI_API_KEY)
 
 
 def chat_reply(messages, tokens, temperature, *, json_mode=False):
     if not openai_configured():
-        raise ValueError('OpenAI requires a private synthetic demo.')
+        raise ValueError('OpenAI requires a configured synthetic demo.')
     payload = {'model': OPENAI_MODEL, 'messages': messages, 'max_completion_tokens': tokens,
                'temperature': temperature, 'store': False}
     if json_mode:
@@ -811,8 +817,12 @@ def sign_demo_access(expires):
     return hmac.digest(DEMO_PASSWORD.encode(), f'masul:demo-access:{expires}'.encode(), 'sha256').hex()
 
 
+def demo_access_configured():
+    return openai_configured() and len(DEMO_PASSWORD) >= 16
+
+
 def has_demo_access(headers):
-    if not openai_configured():
+    if not demo_access_configured():
         return False
     try:
         cookie = SimpleCookie(headers.get('Cookie', '')).get(DEMO_COOKIE)
@@ -822,6 +832,18 @@ def has_demo_access(headers):
         return False
     expires, signature = cookie.value.split('.')
     return int(expires) > time.time() and hmac.compare_digest(signature, sign_demo_access(expires))
+
+
+def public_chat_budget_available():
+    """Bound anonymous chat requests without recording addresses or identifiers."""
+    with PUBLIC_CHAT_LOCK:
+        now = time.monotonic()
+        while PUBLIC_CHAT_ATTEMPTS and now - PUBLIC_CHAT_ATTEMPTS[0] >= 3600:
+            PUBLIC_CHAT_ATTEMPTS.popleft()
+        if len(PUBLIC_CHAT_ATTEMPTS) >= PUBLIC_CHAT_PER_HOUR:
+            return False
+        PUBLIC_CHAT_ATTEMPTS.append(now)
+        return True
 
 
 def save_demo_excel_snapshot():
@@ -971,17 +993,34 @@ class Handler(SimpleHTTPRequestHandler):
         route = urlsplit(self.path).path
         if self.headers.get_content_type() != 'application/json':
             return self.send_json(415, {'error': 'An application/json request is required.'})
-        if route in ('/api/maya', '/api/ai', '/api/activity2/maya', '/api/submit') and not has_demo_access(self.headers):
-            return self.send_json(403, {'error': 'Open your private demo link for live chat and submission.'})
+        if route == '/api/submit' and not has_demo_access(self.headers):
+            return self.send_json(403, {'error': 'Open your private demo link to save a research record.'})
         try:
             body = self.read_json()
         except Exception:
             return self.send_json(400, {'error': 'Invalid request.'})
         if not isinstance(body, dict):
             return self.send_json(400, {'error': 'Invalid request.'})
+        if route in CHAT_ROUTES and not has_demo_access(self.headers):
+            if not openai_configured():
+                return self.send_json(503, {'error': 'Live AI chat is unavailable right now.'})
+            written = (route == '/api/activity2/maya' and body.get('written') is True
+                       and body.get('client_version') in ADAPTIVE_DIALOGUE_CLIENTS)
+            if not written:
+                if not PUBLIC_CHAT_SLOTS.acquire(blocking=False):
+                    return self.send_json(429, {'error': 'Chat is busy. Please try again shortly.'})
+                try:
+                    if not public_chat_budget_available():
+                        return self.send_json(429, {'error': 'The preview chat has reached its hourly limit. Please try again later.'})
+                    return self.post_json(route, body)
+                finally:
+                    PUBLIC_CHAT_SLOTS.release()
+        return self.post_json(route, body)
+
+    def post_json(self, route, body):
         if route == '/api/demo/access':
             invite = body.get('invite')
-            if (not openai_configured() or not isinstance(invite, str)
+            if (not demo_access_configured() or not isinstance(invite, str)
                     or not hmac.compare_digest(invite.encode(errors='surrogatepass'), DEMO_PASSWORD.encode())):
                 return self.send_json(403, {'error': 'This demo link is invalid.'})
             expires = int(time.time()) + DEMO_ACCESS_SECONDS
@@ -1132,8 +1171,8 @@ def main():
         print(f'Workbook written: {DEMO_XLSX}'); return
     print('\nMASUL Between the Lines — SYNTHETIC / DEMO ONLY')
     print(f'Open http://{HOST}:{PORT}/'); print(f'Database: {DB_PATH}')
-    print('OpenAI chat: private demo enabled' if openai_configured()
-          else 'OpenAI chat: preview only. Set OPENAI_API_KEY and MASUL_DEMO_PASSWORD for live chat.')
+    print('OpenAI chat: enabled for the synthetic preview' if openai_configured()
+          else 'OpenAI chat: set OPENAI_API_KEY to enable live replies.')
     print(f'OpenAI analysis: {"enabled" if ANALYSIS_ENABLED else "disabled pending PI approval"}\n')
     if GOOGLE_SHEETS_ENABLED:
         print('Google Sheets sync: enabled\n')

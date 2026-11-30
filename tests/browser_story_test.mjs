@@ -26,7 +26,7 @@ assert.equal(status.model_connection, 'configured', 'Configure OpenAI on the syn
 const publicChat = await fetch(new URL('/api/maya', appUrl), {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({cue: 'phone', message: 'unexpected field'})
 });
-assert.equal(publicChat.status, 403);
+assert.equal(publicChat.status, 400);
 
 const targets = await fetch(`${cdpBase}/json/list`).then((response) => response.json());
 const page = targets.find((item) => item.type === 'page');
@@ -119,10 +119,10 @@ async function check(...ids) {
   })`);
 }
 
-async function navigate(width, height) {
+async function navigate(width, height, preview = false) {
   await command('Page.navigate', {url: 'about:blank'});
-  await command('Page.navigate', {url: privateUrl.href});
-  await waitFor("document.readyState === 'complete' && document.querySelector('.screen-home') && state.status.demo_access", 'private demo landing screen');
+  await command('Page.navigate', {url: preview ? appUrl : privateUrl.href});
+  await waitFor(`document.readyState === 'complete' && document.querySelector('.screen-home') && liveChatAvailable() && state.status.demo_access === ${!preview}`, 'demo landing screen');
   await command('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: width < 600});
   await waitFor('innerWidth === ' + width, 'test viewport width');
   await screen('P00');
@@ -592,6 +592,35 @@ async function finishStory(index) {
 try {
   await command('Page.enable');
   await command('Runtime.enable');
+  await command('Network.clearBrowserCookies');
+  await navigate(390, 844, true);
+  await click('#openConsent');
+  assert.match(await evaluate("document.querySelector('#CONSENT [data-chat-ready]').textContent"), /sent to OpenAI/);
+  await check('eligibility', 'consent');
+  await click('#startStory');
+  await click('#stopAlarm');
+  await screen('PHONE');
+  await checkPhoneFrame('getReady');
+  assert.equal(await evaluate("document.querySelector('#mayaForm').hidden"), false);
+  await setValue('mayaMessage', 'All good?');
+  await click('#sendMayaReply');
+  await waitFor("document.querySelectorAll('#mayaThread .received').length === 2", 'public Maya reply');
+  for (const id of [1, 2]) {
+    await evaluate(`mountScene('A${id}_WORK')`);
+    if (await evaluate("document.querySelector('#activity1Guide').open")) await click('#activity1Guide button');
+    await openActivityAssistant(id);
+    await setValue('activityChatInput', 'Explain the fictional assignment.');
+    await click('#activityChatDialog [data-chat-send]');
+    await waitFor("document.querySelector('#activityChatDialog .chat-turn.assistant')", `public Activity ${id} reply`);
+    await closeActivityAssistant();
+  }
+  await click('#acceptAnswer2');
+  await screen('A2_DISCUSS');
+  await setValue('activity2Message', 'I would check the references.');
+  await click('#sendActivity2Dialogue');
+  await waitFor('state.activities[1].dialogue.length === 1 && state.activities[1].dialogue[0].proof', 'public Activity 2 dialogue');
+  assert.equal(await evaluate('publicPreview()'), true);
+  console.log('PASS normal link on mobile with Maya and both activity chats');
   for (let index = 0; index < routeCount; index++) {
     await navigate(index === 1 ? 390 : index === 2 ? 320 : 1440, index === 2 ? 700 : 900);
     assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);

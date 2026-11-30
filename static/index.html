@@ -50,10 +50,10 @@
     <div><h2 id="activityChatTitle" tabindex="-1" autofocus>Ask AI</h2><p id="activityChatContext" class="small-note"></p></div>
     <form method="dialog"><button class="button-secondary" aria-label="Close AI chat">Close</button></form>
   </header>
-  <p id="activityChatNotice" class="small-note" data-preview-hidden></p>
-  <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link.</p>
-  <div class="chat-history" data-chat-history role="log" aria-label="Activity AI conversation" tabindex="0" data-preview-hidden></div>
-  <div data-preview-hidden>
+  <p id="activityChatNotice" class="small-note" data-chat-ready></p>
+  <p class="small-note" data-chat-unavailable hidden>Live AI chat is unavailable right now.</p>
+  <div class="chat-history" data-chat-history role="log" aria-label="Activity AI conversation" tabindex="0" data-chat-ready></div>
+  <div data-chat-ready>
     <form class="chat-compose" data-chat-form>
       <label class="sr-only" for="activityChatInput">Message to the AI assistant</label>
       <textarea id="activityChatInput" data-chat-input rows="2" maxlength="4500" placeholder="Ask about this activity…" required></textarea>
@@ -75,8 +75,7 @@
     </dl>
     <p class="activity1-guide-rule"><strong>Important:</strong> AI can support your learning, but don't ask it to write the entire final report for you.</p>
     <p>When you're done, continue to the reflection questions. Answer all four. This is not graded. Don't enter personal information or real coursework. <span data-preview-hidden>Your AI interactions will be recorded for research.</span></p>
-    <p class="small-note" data-preview-hidden hidden>AI Chat uses OpenAI for text replies.</p>
-    <p data-preview-only class="small-note" hidden>Live AI chat and recording are available through the private demo link.</p>
+    <p class="small-note" data-chat-ready hidden>AI Chat uses OpenAI for text replies.</p>
   </div>
   <form method="dialog"><button class="button-main">Got it</button></form>
 </dialog>
@@ -86,8 +85,8 @@
   <div id="studyRules"></div>
   <p data-preview-hidden>If you choose to submit, the study records a random session code, the two scenarios, your academic starting choices, any de-identified academic AI prompts and replies, fictional draft context sent with a prompt, fictional responses, reflections and privacy confirmations. Story choices, conversations before the activities and audio controls stay outside that record.</p>
   <p data-activity2-record-notice hidden>The synthetic demo also records the de-identified Activity 2 library conversation and any deliberate switch to the AI chat tab. These records are linked to your random session code.</p>
-  <p data-preview-only hidden>The public preview keeps your responses in this browser session.</p>
-  <p data-external-demo-notice hidden>In this private demo, chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
+  <p data-preview-only hidden>The public preview does not save a research record.</p>
+  <p data-chat-ready hidden>Chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
   <p>This prototype is for synthetic testing unless the research team has approved the interface, processing and storage.</p>
   <form method="dialog"><button class="button-main">Done</button></form>
 </dialog>

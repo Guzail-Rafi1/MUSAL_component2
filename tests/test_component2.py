@@ -164,6 +164,7 @@ class Component2ResearchTests(unittest.TestCase):
             headers['Content-Type'] = 'application/json'
             handler = SimpleNamespace(path=route, headers=headers, read_json=lambda: payload,
                                       send_json=lambda status, value: results.append((status, value)))
+            handler.post_json = run.Handler.post_json.__get__(handler)
             with (self.subTest(route=route), patch.object(run, 'has_demo_access', return_value=True),
                   patch.object(run, model_call, side_effect=TimeoutError)):
                 run.Handler.do_POST(handler)
@@ -222,9 +223,9 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(data)['model_connection'], 'configured')
                 self.assertIs(json.loads(data)['demo_access'], False)
-                self.assertEqual(request('POST', '/api/maya')[0], 403)
-                self.assertEqual(request('POST', '/api/ai')[0], 403)
-                self.assertEqual(request('POST', '/api/activity2/maya')[0], 403)
+                self.assertEqual(request('POST', '/api/maya')[0], 400)
+                self.assertEqual(request('POST', '/api/ai')[0], 400)
+                self.assertEqual(request('POST', '/api/activity2/maya')[0], 400)
                 self.assertEqual(request('POST', '/api/submit')[0], 403)
                 self.assertEqual(request('POST', '/api/demo/access', data={'invite': 'invalid'})[0], 403)
                 status, _, headers = request('POST', '/api/demo/access', data={'invite': password})
@@ -233,9 +234,9 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertIn('HttpOnly; Secure; SameSite=Strict', cookie_header)
                 self.assertNotIn(password, cookie_header)
                 demo_cookie = cookie_header.split(';', 1)[0]
-                self.assertEqual(request('POST', '/api/maya', cookie=demo_cookie + '0')[0], 403)
+                self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie + '0')[0], 403)
                 with patch.object(run.time, 'time', return_value=run.time.time() + run.DEMO_ACCESS_SECONDS + 1):
-                    self.assertEqual(request('POST', '/api/maya', cookie=demo_cookie)[0], 403)
+                    self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie)[0], 403)
                 self.assertEqual(request('GET', '/api/research/overview', cookie=demo_cookie)[0], 403)
                 self.assertEqual(request('POST', '/api/research/analyze', cookie=demo_cookie, data={})[0], 403)
                 self.assertEqual(request('POST', '/api/research/summaries/review', cookie=demo_cookie, data={})[0], 403)
@@ -245,11 +246,32 @@ class Component2ResearchTests(unittest.TestCase):
                 ]}
                 self.assertEqual(request('POST', '/api/maya', cookie=demo_cookie, content_type='text/plain')[0], 415)
                 self.assertEqual(posted, [])
-                status, data, _ = request('POST', '/api/maya', cookie=demo_cookie, data=phone)
+                status, data, _ = request('POST', '/api/maya', data=phone)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(data)['text'], 'A fictional reply.')
                 self.assertIn('You are Maya', posted[0]['messages'][0]['content'])
                 self.assertEqual(posted[0]['messages'][1]['content'], '[REDACTED EMAIL] [REDACTED KEY]')
+
+                public_session = str(uuid.uuid4())
+                public_conversation = 'C2A2_PUBLIC_CHAT_TEST'
+                public_academic = {'activity_id': 2, 'prompt': 'What should I look into?', 'history': [],
+                                   'session_code': public_session, 'conversation_id': public_conversation,
+                                   'turn_id': f'{public_conversation}-T1'}
+                status, data, _ = request('POST', '/api/ai', data=public_academic)
+                self.assertEqual(status, 200)
+                self.assertIs(json.loads(data)['simulated'], False)
+                self.assertTrue(json.loads(data)['exchange_proof'])
+                public_dialogue = {'session_code': public_session, 'conversation_id': public_conversation,
+                                   'client_version': run.ADAPTIVE_DIALOGUE_CLIENT_VERSION,
+                                   'answer': 'I would check the references.', 'history': []}
+                self.assertEqual(request('POST', '/api/activity2/maya', data=public_dialogue)[0], 200)
+                self.assertIsNone(self.store.session_detail(public_session))
+                with patch.object(run, 'PUBLIC_CHAT_PER_HOUR', 0):
+                    attempts = len(posted)
+                    self.assertEqual(request('POST', '/api/maya', data=phone)[0], 429)
+                    self.assertEqual(len(posted), attempts)
+                    self.assertEqual(request('POST', '/api/maya', data=phone, cookie=demo_cookie)[0], 200)
+                    self.assertEqual(request('POST', '/api/activity2/maya', data={**public_dialogue, 'written': True})[0], 200)
 
                 record = self.fixtures[0]
                 record['client_version'] = run.DILEMMA_CLIENT_VERSION

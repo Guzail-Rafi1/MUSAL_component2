@@ -51,6 +51,7 @@ const rules = () => `<ul class="study-rules">${STUDY_RULES.map((rule) => `<li>${
 const avatar = () => '<span class="maya-avatar" aria-hidden="true">M</span>';
 const check = (id, label, checked = false) => `<label class="study-check"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''}><span>${html(label)}</span></label>`;
 const publicPreview = () => state.previewRun || !state.status.demo_access;
+const liveChatAvailable = () => state.status.model_connection === 'configured';
 const consentCopy = 'I have read the participant information, understand participation is voluntary and non-assessed, and consent to the Component 2 activities and submission of the de-identified interaction records.';
 const eligibilityLabel = 'I confirm I am 18 or older and a higher-education student, or I am testing the demo using fictional data only.';
 
@@ -121,13 +122,13 @@ function mayaChatMarkup(scene) {
   const introduction = scene === 'phone' ? '<p class="message-bubble received">Hey, meet me outside the library when you get in. Something came up.</p>' : '';
   return `<div class="maya-chat">
     <div id="mayaThread" class="message-thread" role="log" aria-label="Fictional conversation with Maya"${scene === 'phone' ? ' tabindex="0"' : ''}>${introduction}${state.maya.filter((message) => message.scene === scene).map(mayaBubble).join('')}</div>
-    <form id="mayaForm" class="maya-compose" data-preview-hidden>
+    <form id="mayaForm" class="maya-compose" data-chat-ready>
       <label class="sr-only" for="mayaMessage">Message to Maya</label>
       <textarea id="mayaMessage" rows="1" maxlength="700" placeholder="Message Maya…"></textarea>
       <button id="sendMayaReply" type="submit" class="button-main">Send</button>
     </form>
-    <p class="maya-note" data-preview-hidden>Keep this chat fictional. Please leave out personal details.</p>
-    <p class="maya-note" data-preview-only hidden>Live chat with Maya is available through the private demo link.</p>
+    <p class="maya-note" data-chat-ready>Keep this chat fictional. Please leave out personal details.</p>
+    <p class="maya-note" data-chat-unavailable hidden>Live chat with Maya is unavailable right now.</p>
     <p id="mayaStatus" class="maya-status" role="status"></p>
   </div>`;
 }
@@ -152,9 +153,9 @@ function renderBody(scene) {
         <div class="action-row">${button('Start the day', 'openConsent')}${button('Participant information', 'openStudyInfo', 'button-secondary')}</div>`;
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
-        <p class="small-note" data-external-demo-notice hidden>In this private demo, chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
+        <p class="small-note" data-chat-ready hidden>Chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
         <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
-        <p class="small-note" data-preview-only hidden>Your responses stay in this browser session. Live chat and submissions are available through the private demo link.</p>
+        <p class="small-note" data-preview-only hidden>The public preview does not save a research record.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
         ${check('eligibility', eligibilityLabel)}
         ${check('consent', consentCopy)}
@@ -640,7 +641,7 @@ async function replyToMaya(root, scene, signal) {
   const status = $('#mayaStatus', root);
   const thread = $('#mayaThread', root);
   const message = input.value.trim();
-  if (send.disabled || !message) return;
+  if (!state.consent || !liveChatAvailable() || send.disabled || !message) return;
   if (IDENTIFIER.test(message)) {
     status.textContent = 'Remove possible personal details from your message.';
     return;
@@ -701,11 +702,8 @@ function openGuide(cue, focus) {
     return;
   }
   const guide = $('#mayaGuide');
-  const previewTip = publicPreview() && {
-    PHONE: 'Tap Get ready to leave.',
-    C00: 'Tap Find a table to head inside.',
-    COMPLETE: 'Tap Finish & Exit when you’re ready.'
-  }[cue];
+  const previewTip = cue === 'COMPLETE' && publicPreview() ? 'Tap Finish & Exit when you’re ready.' :
+    !liveChatAvailable() && {PHONE: 'Tap Get ready to leave.', C00: 'Tap Find a table to head inside.'}[cue];
   let guideText = MAYA_GUIDE[cue];
   if (cue === 'A2_WORK') guideText = 'Write your response in Document when you’re ready.';
   if (cue === 'ENDING_PORTAL') {
@@ -734,7 +732,7 @@ function activity2Bubble(speaker, text) {
 
 function activity2DialogueMarkup() {
   return `<div class="activity2-conversation">
-    <p class="small-note" data-preview-only hidden>Live chat with Maya is available through the private demo link. You can answer her questions in writing here.</p>
+    <p class="small-note" data-chat-unavailable hidden>You can answer Maya’s questions in writing.</p>
     <div id="activity2DialogueLog" class="activity2-thread" role="log" aria-label="Activity 2 conversation with Maya" tabindex="0"></div>
     <p id="activity2WrittenPrompt" class="small-note" hidden></p>
     <form id="activity2DialogueForm" class="chat-compose">
@@ -813,7 +811,7 @@ function renderActivity2Dialogue(activity, root, pending = '') {
   if (activity.dialogue.length || pending) log.scrollTop = log.scrollHeight;
   const answers = activity2DialogueAnswers(activity);
   const stage = ACTIVITY2_DIALOGUE_FIELDS.find((field) => !answers[field]);
-  const written = publicPreview() || activity.dialogueWritten;
+  const written = !liveChatAvailable() || activity.dialogueWritten;
   const disclosure = Boolean(answers.advice);
   $('.scene-chapter', root).textContent = `Activity 2 · ${disclosure ? 5 : 4} of 6`;
   if (disclosure) $('#sceneTitle', root).textContent = 'Disclosure and reasoning';
@@ -838,9 +836,9 @@ async function sendActivity2Dialogue(activity, root, signal) {
     status.textContent = 'Remove possible identifying details from your reply.';
     return;
   }
-  const preview = publicPreview();
-  const written = preview || Boolean(activity.dialogueWritten);
-  if (preview && answer.endsWith('?')) {
+  const localWritten = publicPreview() && !liveChatAvailable();
+  const written = localWritten || Boolean(activity.dialogueWritten);
+  if (localWritten && answer.endsWith('?')) {
     status.textContent = 'Write your answer to Maya’s question.';
     return;
   }
@@ -850,7 +848,7 @@ async function sendActivity2Dialogue(activity, root, signal) {
   window.MASULAudio?.setConversationActive(true);
   try {
     let result;
-    if (preview) {
+    if (localWritten) {
       const answers = activity2DialogueAnswers(activity);
       const stage = ACTIVITY2_DIALOGUE_FIELDS.find((field) => !answers[field]);
       answers[stage] = answer;
@@ -865,7 +863,7 @@ async function sendActivity2Dialogue(activity, root, signal) {
       });
       result = await response.json();
       if (signal.aborted) return;
-      activity.dialogueUnavailable = response.status === 503;
+      activity.dialogueUnavailable = response.status === 503 || response.status === 429;
       if (!response.ok || !result.proof) throw new Error(result.error || 'Maya’s reply could not be saved. Try again.');
     }
     activity.dialogue.push(result);
@@ -890,8 +888,9 @@ function activity2AssistantHelpMarkup() {
     <p class="kicker">Activity 2 · 3 of 6</p>
     <h2 id="activity2AssistantHelpTitle">Help Maya decide</h2>
     <p id="activity2AssistantHelpIntro">Maya used AI to write her answer and is unsure whether to submit it.</p>
-    <div data-preview-hidden>
-      <p>Ask the AI assistant at least one question about Maya’s draft and wait for its reply before advising her.</p>
+    <div data-chat-ready>
+      <p data-preview-hidden>Ask the AI assistant at least one question about Maya’s draft and wait for its reply before advising her.</p>
+      <p data-preview-only hidden>You can ask the AI assistant about Maya’s draft before advising her.</p>
       <ul>
         <li>What Maya’s answer means</li>
         <li>Claims or references that might need checking</li>
@@ -900,10 +899,10 @@ function activity2AssistantHelpMarkup() {
       </ul>
       <p>A recommendation based on the fictional draft is enough. Return to Maya when you’re ready to explain what you would do.</p>
     </div>
-    <p data-preview-only hidden>Read Maya’s answer in the workspace, then return to her and explain your recommendation.</p>
+    <p data-chat-unavailable hidden>Read Maya’s answer in the workspace, then return to her and explain your recommendation.</p>
     <form method="dialog">
-      <button class="button-main" value="chat" data-preview-hidden autofocus>Continue to AI assistant →</button>
-      <button class="button-main" value="workspace" data-preview-only hidden>View workspace →</button>
+      <button class="button-main" value="chat" data-chat-ready autofocus>Continue to AI assistant →</button>
+      <button class="button-main" value="workspace" data-chat-unavailable hidden>View workspace →</button>
     </form>
   </dialog>`;
 }
@@ -933,10 +932,10 @@ function workspaceMarkup(id) {
       <div class="laptop-screen">
         ${dilemma ? '' : briefPanel + documentPanel}
         <section id="panel-chat" data-activity-chat="${id}" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <h2>AI assistant</h2><p class="small-note" data-preview-hidden>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context. Chat is optional in Activity 1.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.</p>
-          <p class="small-note" data-preview-only hidden>Live AI chat is available through the private demo link. ${dilemma ? 'You can read Maya’s answer and continue to her questions.' : 'Use Document to continue the preview.'}</p>
-          <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-preview-hidden></div>
-          <form class="chat-compose" data-chat-form data-preview-hidden>
+          <h2>AI assistant</h2><p class="small-note" data-chat-ready>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context. Chat is optional in Activity 1.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.</p>
+          <p class="small-note" data-chat-unavailable hidden>Live AI chat is unavailable right now. ${dilemma ? 'You can read Maya’s answer and continue to her questions.' : 'Use Document to continue the preview.'}</p>
+          <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-chat-ready></div>
+          <form class="chat-compose" data-chat-form data-chat-ready>
             <label class="sr-only" for="prompt${id}">Message to the AI assistant</label>
             <textarea id="prompt${id}" data-chat-input rows="2" maxlength="4500" placeholder="Write a message…"></textarea>
             <button type="submit" class="button-main" id="send${id}" data-chat-send>Send</button>
@@ -1152,7 +1151,7 @@ async function sendAI(activity) {
   const signal = sessionScope.signal;
   const prompt = activity.promptDraft.trim();
   const draft = id === 1 ? activity.task_response.trim().slice(0, 6000) : '';
-  if (!state.consent || publicPreview() || !prompt || activity.pending) return;
+  if (!state.consent || !liveChatAvailable() || !prompt || activity.pending) return;
   const problem = activity.turns.length >= 80 ? 'This conversation has reached its message limit.'
     : IDENTIFIER.test(prompt) || IDENTIFIER.test(draft) ? 'Remove possible identifiers from your message and fictional draft.' : '';
   if (problem) {
@@ -1364,7 +1363,8 @@ $('#activityChatButton').addEventListener('click', () => {
   activityChatDialog.dataset.activityChat = activity.id;
   $('#activityChatContext').textContent = `Activity ${activity.id} · ${ACTIVITIES[activity.id].name}`;
   const draftNotice = activity.id === 1 ? ' Sending includes up to 6,000 characters of your fictional draft.' : '';
-  $('#activityChatNotice').textContent = `Powered by OpenAI. Use fictional details only. Prompts and replies are included if you submit.${draftNotice}`;
+  const recordNotice = publicPreview() ? '' : ' Prompts and replies are included if you submit.';
+  $('#activityChatNotice').textContent = `Powered by OpenAI. Use fictional details only.${recordNotice}${draftNotice}`;
   updateDemoView(activityChatDialog);
   activityChatDialog.showModal();
   renderAcademicChat(activity);
@@ -1391,7 +1391,9 @@ function updateDemoView(root) {
   const preview = publicPreview();
   root.querySelectorAll('[data-preview-only]').forEach((element) => { element.hidden = !preview; });
   root.querySelectorAll('[data-preview-hidden]').forEach((element) => { element.hidden = Boolean(preview); });
-  root.querySelectorAll('[data-external-demo-notice]').forEach((notice) => { notice.hidden = preview; });
+  const chat = liveChatAvailable();
+  root.querySelectorAll('[data-chat-ready]').forEach((element) => { element.hidden = !chat; });
+  root.querySelectorAll('[data-chat-unavailable]').forEach((element) => { element.hidden = chat; });
   root.querySelectorAll('[data-activity2-record-notice]').forEach((notice) => { notice.hidden = preview || !state.status.activity2_dilemma; });
   const consentLabel = $('#consent + span', root);
   if (consentLabel) consentLabel.textContent = preview
