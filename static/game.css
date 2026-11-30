@@ -125,11 +125,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .screen-alarm .scene-panel, .screen-phone .scene-panel, .screen-bridge .scene-panel { margin-inline: auto; text-align: center; }
 .screen-alarm h1, .screen-phone h1, .screen-bridge h1 { margin: .36rem auto .85rem; font-size: clamp(1.75rem, 4vw, 3.1rem); }
 .screen-alarm::before, .screen-phone::before, .screen-bridge::before { background: radial-gradient(ellipse at center, #29194260, #100b1ce8 82%); }
-.game-phone { display: flex; flex-direction: column; position: relative; width: min(20.25rem, 100%); min-height: 28rem; margin-inline: auto; padding: .65rem; text-align: left; border: .46rem solid #15101f; outline: 1px solid #c9b3dc7d; border-radius: 2.1rem; overflow: hidden; background: linear-gradient(150deg,#39305f,#1e193a 53%,#18132c); box-shadow: 0 14px 60px #10051bba, inset 0 0 0 1px #e2c4ff33; }
+.game-phone {
+  display: flex; flex-direction: column; position: relative;
+  width: min(100%, clamp(17rem, 43svh, 20.25rem)); aspect-ratio: 9 / 16; min-height: 0;
+  margin-inline: auto; padding: .65rem; text-align: left; border: .46rem solid #15101f;
+  outline: 1px solid #c9b3dc7d; border-radius: 2.1rem; overflow: hidden;
+  background: linear-gradient(150deg,#39305f,#1e193a 53%,#18132c);
+  box-shadow: 0 14px 60px #10051bba, inset 0 0 0 1px #e2c4ff33;
+}
 .phone-system { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: .05rem .43rem .6rem; font-size: .8rem; font-weight: 700; }
 .phone-system span:last-child { text-align: right; }
 .phone-system i { display: block; width: 4rem; height: .8rem; border-radius: 1rem; background: #100d17; }
-.alarm-body { min-height: 17rem; flex: 1; display: grid; place-content: center; text-align: center; }
+.alarm-body { min-height: 0; flex: 1; display: grid; place-content: center; text-align: center; }
 .alarm-body span { font-size: 2.4rem; color: #e2baff; }
 .alarm-body time, .lock-phone > time { font-size: clamp(2.7rem, 12vw, 4.4rem); font-weight: 730; letter-spacing: -.09em; line-height: 1; }
 .alarm-body p { color: var(--subdued); }
@@ -144,6 +151,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .message-bubble.sent { align-self: flex-end; color: white; background: #6943ab; border-radius: .85rem .85rem .15rem .85rem; }
 .message-thread small { align-self: flex-end; margin: -.38rem 0 .6rem; color: var(--subdued); }
 .phone-actions { display: grid; margin: 0 .3rem .5rem; gap: .45rem; }
+.message-phone .maya-chat { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.message-phone .message-thread { min-height: 0; max-height: none; overflow-wrap: anywhere; }
+.message-phone .maya-compose textarea { resize: none; }
 .lock-phone { background: linear-gradient(160deg,#211b45b8,#201030e6), url('assets/campus.webp') center/cover; }
 .lock-phone > time { text-align: center; margin-top: 1.25rem; }
 .lock-phone > time + p { text-align: center; margin-top: .5rem; }

@@ -84,6 +84,16 @@ async function screen(id) {
   assert.ok(layout.content <= layout.view + 1, `${id} overflows at ${layout.view}px`);
 }
 
+async function checkPhoneFrame(actionId) {
+  const {width, height, actionFits} = await evaluate(`(() => {
+    const frame = document.querySelector('.game-phone').getBoundingClientRect();
+    const action = document.getElementById(${JSON.stringify(actionId)}).getBoundingClientRect();
+    return {width: frame.width, height: frame.height, actionFits: action.height > 0 && action.bottom <= frame.bottom};
+  })()`);
+  assert.ok(width > 0 && Math.abs(height - width * 16 / 9) < 1, 'Phone frame is 9:16');
+  assert.ok(actionFits, actionId + ' fits inside the phone');
+}
+
 async function click(selector) {
   assert.ok(await evaluate(`(() => {
     const control = document.querySelector(${JSON.stringify(selector)});
@@ -562,6 +572,7 @@ try {
     await check('eligibility', 'consent');
     await click('#startStory');
     await screen('P01');
+    await checkPhoneFrame('stopAlarm');
     assert.equal(await evaluate("document.querySelector('#storyClock').textContent"), '07:30');
     assert.equal(await evaluate("document.querySelector('#storyDeadline').hidden"), true);
     assert.equal(await evaluate("document.querySelector('#toast').classList.contains('show')"), false);
@@ -571,6 +582,7 @@ try {
     assert.equal(await evaluate('window.MASULAudio.getSnapshot().alarmRinging'), true);
     await click('#stopAlarm');
     await screen('PHONE');
+    await checkPhoneFrame('getReady');
     assert.equal(await evaluate('window.MASULAudio.getSnapshot().alarmRinging'), false);
     assert.equal(await evaluate("document.querySelector('#storyClock').textContent"), '07:32');
     if (index === 0) {
@@ -584,6 +596,20 @@ try {
       await click('#sendMayaReply');
       await waitFor("document.querySelectorAll('#mayaThread .received').length === 3", 'Maya phone follow-up', 128000);
     }
+    await evaluate(`(() => {
+      const longMessage = document.createElement('p');
+      longMessage.className = 'message-bubble received';
+      longMessage.id = 'testLongPhoneMessage';
+      longMessage.textContent = 'Synthetic message for testing the phone layout. '.repeat(50);
+      document.querySelector('#mayaThread').append(longMessage);
+    })()`);
+    await checkPhoneFrame('getReady');
+    assert.equal(await evaluate(`(() => {
+      const thread = document.querySelector('#mayaThread');
+      thread.scrollTop = thread.scrollHeight;
+      return thread.scrollTop > 0;
+    })()`), true, 'Long conversations scroll inside the phone');
+    await evaluate("document.querySelector('#testLongPhoneMessage').remove()");
     if (index === 1) await capture('mobile-maya');
     await click('#getReady');
     await click(`#M00 [data-choice="${index % 2}"]`);

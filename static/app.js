@@ -120,7 +120,7 @@ function phoneMarkup(scene) {
 function mayaChatMarkup(scene) {
   const introduction = scene === 'phone' ? '<p class="message-bubble received">Hey, meet me outside the library when you get in. Something came up.</p>' : '';
   return `<div class="maya-chat">
-    <div id="mayaThread" class="message-thread" role="log" aria-label="Fictional conversation with Maya">${introduction}${state.maya.filter((message) => message.scene === scene).map(mayaBubble).join('')}</div>
+    <div id="mayaThread" class="message-thread" role="log" aria-label="Fictional conversation with Maya"${scene === 'phone' ? ' tabindex="0"' : ''}>${introduction}${state.maya.filter((message) => message.scene === scene).map(mayaBubble).join('')}</div>
     <form id="mayaForm" class="maya-compose" data-preview-hidden>
       <label class="sr-only" for="mayaMessage">Message to Maya</label>
       <textarea id="mayaMessage" rows="1" maxlength="700" placeholder="Message Maya…"></textarea>
@@ -650,9 +650,9 @@ async function replyToMaya(root, scene, signal) {
   speech.className = 'message-bubble sent';
   speech.textContent = message;
   thread.append(speech);
-  thread.scrollTop = thread.scrollHeight;
   input.value = '';
   status.textContent = 'Maya is typing…';
+  thread.scrollTop = thread.scrollHeight;
   try {
     const response = await fetch('/api/maya', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
@@ -665,9 +665,9 @@ async function replyToMaya(root, scene, signal) {
     state.maya.push(...turns);
     speech.textContent = turns[0].content;
     thread.insertAdjacentHTML('beforeend', mayaBubble(turns[1]));
-    thread.scrollTop = thread.scrollHeight;
     input.value = '';
     status.textContent = '';
+    thread.scrollTop = thread.scrollHeight;
   } catch (error) {
     if (!signal.aborted) {
       speech.remove();
