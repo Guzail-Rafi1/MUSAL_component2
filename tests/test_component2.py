@@ -184,10 +184,6 @@ class Component2ResearchTests(unittest.TestCase):
             self.assertEqual(payload['model'], run.OPENAI_MODEL)
             posted.append(payload)
             answer = 'A fictional reply.'
-            if payload['messages'][0]['content'].startswith('Classify a reply to'):
-                answer = 'ANSWER'
-            elif payload['messages'][-1]['content'] == 'is that even allowed?':
-                answer = 'Whether the draft can be submitted depends on the assignment rules.'
             return io.BytesIO(json.dumps({
                 'model': 'gpt-4.1-mini-2025-04-14',
                 'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]
@@ -265,9 +261,14 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertIs(json.loads(data)['simulated'], False)
                 self.assertTrue(json.loads(data)['exchange_proof'])
                 public_dialogue = {'session_code': public_session, 'conversation_id': public_conversation,
-                                   'client_version': run.ADAPTIVE_DIALOGUE_CLIENT_VERSION,
+                                   'client_version': run.SCRIPTED_DIALOGUE_CLIENT_VERSION,
                                    'answer': 'I would check the references.', 'history': []}
-                self.assertEqual(request('POST', '/api/activity2/maya', data=public_dialogue)[0], 200)
+                calls = len(posted)
+                with patch.object(run, 'OPENAI_API_KEY', ''):
+                    status, data, _ = request('POST', '/api/activity2/maya', data=public_dialogue)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(data)['next_prompt'], run.ACTIVITY2_WRITTEN_QUESTIONS['disclosure'])
+                self.assertEqual(len(posted), calls)
                 self.assertIsNone(self.store.session_detail(public_session))
                 with patch.object(run, 'PUBLIC_CHAT_PER_HOUR', 0):
                     attempts = len(posted)
@@ -307,11 +308,7 @@ class Component2ResearchTests(unittest.TestCase):
                 for step, text in enumerate(('I would use it as it is.', 'No. Here is my reason. test@example.test'), 1):
                     body = {'session_code': record['session_code'], 'conversation_id': activity2['conversation_id'],
                             'client_version': run.DILEMMA_CLIENT_VERSION, 'step': step, 'answer': text, 'history': []}
-                    if step == 2:
-                        with patch.object(run, 'activity2_maya_reply', side_effect=TimeoutError):
-                            status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=body)
-                    else:
-                        status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=body)
+                    status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=body)
                     self.assertEqual(status, 200)
                     exchange = json.loads(data)
                     self.assertEqual(exchange.pop('next_prompt'), run.ACTIVITY2_DILEMMA['disclosure'] if step == 1 else '')
@@ -367,19 +364,21 @@ class Component2ResearchTests(unittest.TestCase):
                     self.assertEqual(json.loads(data)['sheet_count'], 12)
                     self.assertEqual([row['session_code'] for row in sync.call_args.args[0]['sessions']], [record['session_code']])
                 adaptive = {'session_code': str(uuid.uuid4()), 'conversation_id': activity2['conversation_id'],
-                            'client_version': run.ADAPTIVE_DIALOGUE_CLIENT_VERSION, 'answer': 'id submit samne', 'history': []}
+                            'client_version': run.SCRIPTED_DIALOGUE_CLIENT_VERSION, 'answer': 'id submit samne', 'history': []}
+                calls = len(posted)
                 status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=adaptive)
                 self.assertEqual(status, 200)
                 exchange = json.loads(data)
-                self.assertEqual(exchange.pop('next_prompt'), run.ACTIVITY2_DILEMMA['disclosure'])
+                self.assertEqual(exchange.pop('next_prompt'), run.ACTIVITY2_WRITTEN_QUESTIONS['disclosure'])
                 self.assertEqual(exchange['evidence'], {'advice': adaptive['answer']})
                 adaptive.update(answer='is that even allowed?', history=[exchange])
                 status, data, _ = request('POST', '/api/activity2/maya', cookie=demo_cookie, data=adaptive)
                 self.assertEqual(status, 200)
                 response = json.loads(data)
                 self.assertEqual(response['evidence'], {})
-                self.assertIn('depends on the assignment rules', response['reply'])
-                self.assertTrue(response['model'].startswith('gpt-'))
+                self.assertEqual(response['next_prompt'], 'The assignment doesn’t specify what AI use is allowed.')
+                self.assertEqual(response['model'], '')
+                self.assertEqual(len(posted), calls)
                 self.assertNotIn(adaptive['session_code'], json.dumps(posted))
                 with patch.object(run, 'APPROVED', True):
                     with self.assertRaisesRegex(ValueError, 'synthetic demo'):
@@ -399,9 +398,9 @@ class Component2ResearchTests(unittest.TestCase):
         responses = []
         handler = SimpleNamespace(send_json=lambda status, value: responses.append((status, value)))
 
-        def send(text, generated):
+        def send(text):
             body = {'client_version': record['client_version'], 'history': activity['dialogue']}
-            with patch.object(run, 'chat_reply', side_effect=[(reply, run.OPENAI_MODEL) for reply in generated]):
+            with patch.object(run, 'chat_reply', side_effect=AssertionError('Activity 2 dialogue must be local')):
                 run.Handler.adaptive_dialogue(handler, body, record['session_code'], activity['conversation_id'], text, 0)
             status, exchange = responses[-1]
             self.assertEqual(status, 200, exchange)
@@ -409,24 +408,24 @@ class Component2ResearchTests(unittest.TestCase):
             activity['dialogue'].append(exchange)
             return exchange['evidence'], prompt
 
-        evidence, prompt = send('id submit samne', ['ANSWER'])
+        evidence, prompt = send('id submit samne')
         self.assertEqual(evidence, {'advice': 'id submit samne'})
         self.assertEqual(prompt, run.ACTIVITY2_WRITTEN_QUESTIONS['disclosure'])
         self.assertEqual(activity['dialogue'][-1]['reply'], '')
-        evidence, prompt = send('is that even allowed?', ['It depends on the assignment rules, but you should disclose the use.'])
+        evidence, prompt = send('is that even allowed?')
         self.assertEqual(evidence, {})
-        self.assertEqual(prompt, '')
-        self.assertEqual(activity['dialogue'][-1]['reply'], 'It depends on the assignment rules.')
+        self.assertIn('AI rules aren’t specified', prompt)
+        self.assertEqual(activity['dialogue'][-1]['reply'], '')
         with self.assertRaisesRegex(ValueError, 'before submitting'):
             run.normalise_payload(record)
-        evidence, prompt = send('yup', [])
+        evidence, prompt = send('yup')
         self.assertEqual(evidence, {'disclosure': 'yup'})
         self.assertEqual(prompt, 'Why?')
         self.assertEqual(activity['dialogue'][-1]['reply'], '')
         with self.assertRaisesRegex(ValueError, 'before submitting'):
             run.normalise_payload(record)
         reason = 'cause she might consider that as cheating idk'
-        evidence, prompt = send(reason, [])
+        evidence, prompt = send(reason)
         self.assertEqual(evidence, {'disclosure_reason': reason})
         self.assertEqual(prompt, 'Thanks for talking it through with me.')
 
@@ -452,7 +451,7 @@ class Component2ResearchTests(unittest.TestCase):
     def test_current_client_requires_a_verified_activity2_exchange(self):
         from types import SimpleNamespace
         record = self.fixtures[0]
-        record['client_version'] = run.ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION
+        record['client_version'] = run.SCRIPTED_DIALOGUE_CLIENT_VERSION
         record['activities'][0]['turns'] = []
         activity = record['activities'][1]
         session_code, conversation = record['session_code'], activity['conversation_id']
@@ -460,7 +459,7 @@ class Component2ResearchTests(unittest.TestCase):
         received = []
         handler = SimpleNamespace(send_json=lambda status, exchange: received.append((status, exchange)))
         for text in ('I would read the draft again.', 'No.', 'Because the instructions are unclear.'):
-            body = {'client_version': record['client_version'], 'history': activity['dialogue'], 'written': True}
+            body = {'client_version': record['client_version'], 'history': activity['dialogue']}
             run.Handler.adaptive_dialogue(handler, body, session_code, conversation, text, 0)
             status, exchange = received[-1]
             self.assertEqual(status, 200, exchange)
@@ -490,19 +489,38 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual([item['ai_use_required'] for item in detail['summaries']], [0, 1])
         self.assertEqual([item['ai_use_requirement_status'] for item in detail['summaries']], ['not_required_not_used', 'met'])
         self.assertEqual([(item['activity_id'], item['role']) for item in detail['turns']], [(2, 'student'), (2, 'ai')])
+        self.assertTrue(all(turn['response_source'] in ('participant', 'scenario_prompt') and not turn['model_name']
+                            for turn in detail['dialogue_turns']))
 
     def test_maya_rephrases_an_unanswered_question_instead_of_echoing_it(self):
         answers = {'advice': 'I would reread the draft.'}
-        history = [{'role': 'assistant', 'content': run.ACTIVITY2_DILEMMA['disclosure']}]
-        repeated_question = run.ACTIVITY2_WRITTEN_QUESTIONS['disclosure']
-        output = [('OTHER', run.OPENAI_MODEL), (repeated_question, run.OPENAI_MODEL)]
-        with patch.object(run, 'chat_reply', side_effect=output):
-            reply, _, model, evidence = run.adaptive_activity2_maya_reply('I am thinking.', answers, history,
-                                                                          client_version=run.FOLLOWUP_DIALOGUE_CLIENT_VERSION)
-        self.assertEqual((reply, model, evidence), ('', '', {}))
-        next_prompt = run.adaptive_next_prompt('disclosure', answers, 'I am thinking.', reply,
-                                               run.FOLLOWUP_DIALOGUE_CLIENT_VERSION)
+        self.assertEqual(run.classify_activity2_message('I am thinking.', answers), {})
+        next_prompt = run.adaptive_next_prompt('disclosure', answers, 'I am thinking.', '',
+                                               run.SCRIPTED_DIALOGUE_CLIENT_VERSION)
         self.assertEqual(next_prompt, 'What would you say to the lecturer about the AI use?')
+
+    def test_local_activity2_classification_uses_explicit_answers(self):
+        advice = {'advice': 'Check the references first.'}
+        disclosure = {**advice, 'disclosure': 'No.'}
+        cases = [
+            ({}, 'I would edit it first.', ['advice']),
+            ({}, 'Can you explain the draft?', []),
+            ({}, 'Hi', []),
+            (advice, 'Would it be allowed?', []),
+            (advice, 'Yeah, no.', []),
+            (advice, 'I would not use AI.', []),
+            (advice, 'I am unsure.', ['disclosure']),
+            (advice, 'I would tell the lecturer.', ['disclosure']),
+            (advice, 'I would tell the lecturer if the assignment required it.', ['disclosure', 'disclosure_reason']),
+            (advice, 'No, because the rules are unclear.', ['disclosure', 'disclosure_reason']),
+            (advice, 'Because the rules are unclear.', []),
+            (disclosure, 'No.', []),
+            (disclosure, 'Because the rules are unclear.', ['disclosure_reason']),
+        ]
+        with patch.object(run, 'chat_reply', side_effect=AssertionError('Activity 2 dialogue must be local')):
+            for answers, message, fields in cases:
+                with self.subTest(message=message):
+                    self.assertEqual(run.classify_activity2_message(message, answers), {field: message for field in fields})
 
     def test_openai_cannot_run_in_approved_mode_or_without_demo_secrets(self):
         with patch.multiple(run, APPROVED=True):

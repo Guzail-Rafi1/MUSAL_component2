@@ -29,7 +29,7 @@ The fabricated fixtures cover a two-activity multi-prompt session, a labelled sc
 
 ## OpenAI chat and automated summaries
 
-Maya and the academic assistant both use OpenAI with separate instructions. The default model is `gpt-4.1-mini`. If a request fails, participants can retry. The backend verifies submitted exchanges against signed model replies and discards the verification proofs before storage and export. Archived records retain their original provider and model labels.
+Maya’s earlier story chats and the academic assistant use OpenAI with separate instructions. The default model is `gpt-4.1-mini`. If a request fails, participants can retry. The backend verifies submitted exchanges against signed model replies and discards the verification proofs before storage and export. Archived records retain their original provider and model labels.
 
 Set `OPENAI_API_KEY` in the server environment to enable rate-limited live chat on the regular homepage. Set `MASUL_DEMO_PASSWORD` (at least 16 characters) to test synthetic research submission. Append `#demo=YOUR_DEMO_CODE` to the homepage URL or enter the code in the privacy review at the end of a fictional run. Set `MASUL_ADMIN_KEY` separately for the Researcher dashboard. [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-synthetic-demo)
 
@@ -37,7 +37,7 @@ Set `OPENAI_API_KEY` in the server environment to enable rate-limited live chat 
 
 After both reflections, the fictional campus portal accepts the Activity 1 report from the workspace. The simulation stays in the browser. On **Deadline Survived!**, participants can review privacy and choose **Save research responses**. When Google Sheets sync is configured, the page confirms the research save after the backend confirms that sync. An unconfirmed save can be retried with the same session.
 
-Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. Maya discusses the participant’s advice, disclosure choice and reasoning. Clarification questions keep the conversation open, and reflection becomes available once those three points are covered. Written answers are available in the public preview and when live dialogue is unavailable. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. `03_Decisions` links only stated answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
+Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. The final conversation about advice, disclosure and reasoning uses local answer rules and neutral scripted replies. Clarification questions keep the conversation open, and reflection becomes available once those three points are covered. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. Scripted lines use `response_source=scenario_prompt` and carry no model name. `03_Decisions` links only stated answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
 
 Research summary generation is disabled by default. For private synthetic tests with OpenAI configured, enable generation before starting the server.
 

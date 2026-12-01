@@ -11,7 +11,7 @@ const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
 const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Final submission', 'Finished'];
 const CLIENT_VERSION = 'story-client-v5';
-const ADAPTIVE_DIALOGUE_CLIENT_VERSION = 'story-client-v12';
+const ACTIVITY2_DIALOGUE_CLIENT_VERSION = 'story-client-v13';
 const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6};
 const ACTIVITY2_DIALOGUE_FIELDS = ['advice', 'disclosure', 'disclosure_reason'];
 const STORY_DUE_MINUTE = 23 * 60 + 59;
@@ -153,7 +153,7 @@ function renderBody(scene) {
         <div class="action-row">${button('Start the day', 'openConsent')}${button('Participant information', 'openStudyInfo', 'button-secondary')}</div>`;
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
-        <p class="small-note" data-chat-ready hidden>Chat text and any fictional draft shared with the assistant are sent to OpenAI. Use fictional content only.</p>
+        <p class="small-note" data-chat-ready hidden>Academic AI chat and earlier story chats are sent to OpenAI, along with any fictional draft shared with the assistant. Use fictional content only.</p>
         <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
         <p class="small-note" data-preview-only hidden>You can play the preview and choose whether to save a fictional demo record at the end.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
@@ -735,9 +735,7 @@ function activity2Bubble(speaker, text) {
 
 function activity2DialogueMarkup() {
   return `<div class="activity2-conversation">
-    <p class="small-note" data-chat-unavailable hidden>You can answer Maya’s questions in writing.</p>
     <div id="activity2DialogueLog" class="activity2-thread" role="log" aria-label="Activity 2 conversation with Maya" tabindex="0"></div>
-    <p id="activity2WrittenPrompt" class="small-note" hidden></p>
     <form id="activity2DialogueForm" class="chat-compose">
       <label class="sr-only" for="activity2Message">Reply to Maya</label>
       <textarea id="activity2Message" rows="2" maxlength="2000" placeholder="Reply to Maya…" required></textarea>
@@ -746,7 +744,6 @@ function activity2DialogueMarkup() {
     <p id="activity2DialogueStatus" class="status-line" role="status"></p>
     <div class="action-row activity2-actions">
       ${button('Continue to reflection →', 'acceptActivity2Dialogue')}
-      <button type="button" id="activity2WrittenMode" class="button-secondary" hidden>Use written answers</button>
       ${button('Back to workspace', 'activity2Back', 'button-secondary')}
     </div>
   </div>`;
@@ -777,12 +774,6 @@ function setupActivity2Dialogue(root, signal) {
     if (activity.dialoguePending) status.textContent = 'Wait for Maya’s reply.';
     else mountScene('A2_WORK');
   });
-  $('#activity2WrittenMode', root).addEventListener('click', () => {
-    activity.dialogueWritten = true;
-    status.textContent = 'Answer each question in your own words.';
-    renderActivity2Dialogue(activity, root);
-    input.focus();
-  });
   $('#acceptActivity2Dialogue', root).addEventListener('click', () => {
     const answers = activity2DialogueAnswers(activity);
     if (activity.dialoguePending || ACTIVITY2_DIALOGUE_FIELDS.some((field) => !answers[field])) return;
@@ -790,14 +781,6 @@ function setupActivity2Dialogue(root, signal) {
     mountScene('A2_REFLECTION');
   });
   renderActivity2Dialogue(activity, root);
-}
-
-function activity2WrittenQuestion(stage, answers) {
-  const prompts = state.status.activity2_dilemma;
-  if (stage === 'disclosure_reason' && new RegExp(prompts.negative_disclosure_pattern, 'i').test(answers.disclosure)) {
-    return prompts.negative_reason_question;
-  }
-  return prompts.written_questions[stage] || '';
 }
 
 function renderActivity2Dialogue(activity, root, pending = '') {
@@ -814,19 +797,11 @@ function renderActivity2Dialogue(activity, root, pending = '') {
   if (activity.dialogue.length || pending) log.scrollTop = log.scrollHeight;
   const answers = activity2DialogueAnswers(activity);
   const stage = ACTIVITY2_DIALOGUE_FIELDS.find((field) => !answers[field]);
-  const written = !liveChatAvailable() || activity.dialogueWritten;
   const disclosure = Boolean(answers.advice);
   $('.scene-chapter', root).textContent = `Activity 2 · ${disclosure ? 5 : 4} of 6`;
   if (disclosure) $('#sceneTitle', root).textContent = 'Disclosure and reasoning';
-  $('#activity2Message', root).placeholder = written ? 'Write your answer…' : 'Reply to Maya…';
-  $('#sendActivity2Dialogue', root).textContent = written ? 'Save answer' : 'Send';
   $('#activity2DialogueForm', root).hidden = !stage;
   $('#acceptActivity2Dialogue', root).disabled = Boolean(stage);
-  $('#activity2WrittenMode', root).hidden = !stage || written || !activity.dialogueUnavailable;
-  const writtenPrompt = $('#activity2WrittenPrompt', root);
-  const question = written ? activity2WrittenQuestion(stage, answers) : '';
-  writtenPrompt.hidden = !stage || !written || question === (activity.dialogue.at(-1)?.next_prompt ?? prompts.advice);
-  writtenPrompt.textContent = writtenPrompt.hidden ? '' : question;
 }
 
 async function sendActivity2Dialogue(activity, root, signal) {
@@ -839,36 +814,20 @@ async function sendActivity2Dialogue(activity, root, signal) {
     status.textContent = 'Remove possible identifying details from your reply.';
     return;
   }
-  const localWritten = publicPreview() && !liveChatAvailable();
-  const written = localWritten || Boolean(activity.dialogueWritten);
-  if (localWritten && answer.endsWith('?')) {
-    status.textContent = 'Write your answer to Maya’s question.';
-    return;
-  }
   activity.dialoguePending = send.disabled = input.readOnly = true;
-  status.textContent = written ? '' : 'Maya is replying…';
+  status.textContent = 'Maya is replying…';
   renderActivity2Dialogue(activity, root, answer);
   window.MASULAudio?.setConversationActive(true);
   try {
-    let result;
-    if (localWritten) {
-      const answers = activity2DialogueAnswers(activity);
-      const stage = ACTIVITY2_DIALOGUE_FIELDS.find((field) => !answers[field]);
-      answers[stage] = answer;
-      const next = ACTIVITY2_DIALOGUE_FIELDS.find((field) => !answers[field]);
-      result = {answer, reply: '', evidence: {[stage]: answer}, next_prompt: activity2WrittenQuestion(next, answers)};
-    } else {
-      const history = activity.dialogue.map(({next_prompt, ...exchange}) => exchange);
-      const response = await fetch('/api/activity2/maya', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
-        body: JSON.stringify({session_code: state.sessionCode, conversation_id: activity.conversation_id,
-          client_version: ADAPTIVE_DIALOGUE_CLIENT_VERSION, answer, history, written})
-      });
-      result = await response.json();
-      if (signal.aborted) return;
-      activity.dialogueUnavailable = response.status === 503 || response.status === 429;
-      if (!response.ok || !result.proof) throw new Error(result.error || 'Maya’s reply could not be saved. Try again.');
-    }
+    const history = activity.dialogue.map(({next_prompt, ...exchange}) => exchange);
+    const response = await fetch('/api/activity2/maya', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
+      body: JSON.stringify({session_code: state.sessionCode, conversation_id: activity.conversation_id,
+        client_version: ACTIVITY2_DIALOGUE_CLIENT_VERSION, answer, history})
+    });
+    const result = await response.json();
+    if (signal.aborted) return;
+    if (!response.ok || !result.proof) throw new Error(result.error || 'Maya’s reply could not be saved. Try again.');
     activity.dialogue.push(result);
     activity.dialogueDraft = input.value = '';
     renderActivity2Dialogue(activity, root);
@@ -1274,7 +1233,7 @@ function approvedResearchPayload() {
   return {
     session_code: state.sessionCode, component2_consent: state.consent,
     protocol_version: state.status.protocol_version || 'component2-protocol-v1.0-interface-adaptation-pending-pi-review',
-    client_version: state.status.activity2_dilemma ? ADAPTIVE_DIALOGUE_CLIENT_VERSION : CLIENT_VERSION,
+    client_version: state.status.activity2_dilemma ? ACTIVITY2_DIALOGUE_CLIENT_VERSION : CLIENT_VERSION,
     activities: state.activities.map((activity) => ({
       id: activity.id, scenario: activity.scenario, conversation_id: activity.conversation_id,
       completion_status: activity.completion_status, decisions: activity.decisions, turns: activity.turns,

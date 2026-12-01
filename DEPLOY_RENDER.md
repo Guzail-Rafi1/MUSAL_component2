@@ -63,7 +63,7 @@ The regular HTTPS site link opens the public story preview with rate-limited liv
 
 Try a fictional message to Maya and a fictional prompt in each activity. Use `MASUL_ADMIN_KEY` separately to open the Researcher dashboard.
 
-The demo uses `gpt-4.1-mini` for both chats. OpenAI receives the fictional conversation and any Activity 1 draft context shared with the assistant. Use this configuration for synthetic testing only. The API key belongs in Render’s server environment. Keep it out of Git, browser code and shared messages. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
+The demo uses `gpt-4.1-mini` for the academic assistant and Maya’s earlier story chats. OpenAI receives those fictional messages and any Activity 1 draft context shared with the assistant. The final Activity 2 dialogue runs locally with scripted replies. Use this configuration for synthetic testing only. The API key belongs in Render’s server environment. Keep it out of Git, browser code and shared messages. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
 
 For OpenAI, `/api/status` reports `model_connection: configured` after the server loads the settings. An actual chat reply confirms access. If the chat returns an error, the Render logs report the upstream HTTP status without the key or message. HTTP `401` usually indicates an invalid key. HTTP `429` can indicate depleted quota or a request limit.
 

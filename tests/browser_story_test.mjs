@@ -162,7 +162,7 @@ async function workspace(id, index) {
     'Because I haven’t seen the assignment instructions.'
   ][index % 3];
   const disclosureReply = index === 1
-    ? 'it tell maybe but not all places maybe small places so it still looks like my work'
+    ? 'id tell maybe but not all places maybe small places so it still looks like my work'
     : `${disclosure} ${reason}`;
   const prompt = id === 1
     ? 'In two sentences, what is the difference between a hint and an answer?'
@@ -368,9 +368,8 @@ async function workspace(id, index) {
         };
       })()`);
       await click('#sendActivity2Dialogue');
-      await waitFor("!document.querySelector('#activity2WrittenMode').hidden", 'written answer fallback');
+      await waitFor("document.querySelector('#activity2DialogueStatus').textContent.includes('unavailable')", 'dialogue retry status');
       assert.equal(await evaluate("document.querySelector('#activity2Message').value"), advice);
-      await click('#activity2WrittenMode');
     }
     await sendMaya(advice);
     assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /5 of 6/);
@@ -383,8 +382,8 @@ async function workspace(id, index) {
       assert.equal(await reflectionLocked(), true);
       assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), false);
       assert.deepEqual(await evaluate('Object.keys(state.activities[1].dialogue.at(-1).evidence)'), []);
-      assert.match(await evaluate("state.activities[1].dialogue.at(-1).reply || state.activities[1].dialogue.at(-1).next_prompt"),
-        /depends|unknown|specified|don.t know|do not know/i);
+      assert.equal(await evaluate("state.activities[1].dialogue.at(-1).next_prompt"),
+        'The assignment doesn’t specify what AI use is allowed.');
       assert.doesNotMatch(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child').textContent"),
         /Would you tell the lecturer that AI was used\?/);
     }
@@ -756,14 +755,14 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL, {headers: {'X-MASUL-Admin': adminKey}}).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v12');
+    assert.equal(detail.session.client_version, 'story-client-v13');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'opened_tool').length, index < 2 ? 1 : 0);
     assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 3);
     const dialogueStudentTurns = detail.dialogue_turns.filter((turn) => turn.role === 'student');
     assert.equal(dialogueStudentTurns.length, index === 0 ? 4 : index === 1 ? 2 : 3);
-    if (index > 0) assert.ok(detail.dialogue_turns.every((turn) => turn.response_source !== 'live'));
+    assert.ok(detail.dialogue_turns.every((turn) => ['participant', 'scenario_prompt'].includes(turn.response_source) && !turn.model_name));
     if (index === 0) {
       const clarification = dialogueStudentTurns.find((turn) => turn.content === 'is it mentioned in assignment to use or not to use');
       assert.ok(clarification);

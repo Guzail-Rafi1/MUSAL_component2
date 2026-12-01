@@ -27,4 +27,6 @@ The v10 synthetic demo displays Maya’s reply and any follow-up in one message.
 
 The v12 private synthetic demo requires a student message and a verified academic AI reply in Activity 2 before returning to Maya. Activity 1 chat remains optional in the demo. The public preview can be completed without live chat. Research records identify the requirement by client version.
 
+The v13 demo runs Maya’s final Activity 2 conversation through local answer rules and serves neutral scripted replies. Academic AI exchanges retain their existing OpenAI connection. Exported scenario turns preserve the participant’s exact de-identified text and mark Maya’s scripted lines as `scenario_prompt`.
+
 The requested automatic “marks” feature was not implemented because it directly conflicts with Protocol v1.0. The interface instead provides a neutral completion/privacy checklist that does not judge report quality or create a score.
