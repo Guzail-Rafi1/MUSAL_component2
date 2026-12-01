@@ -210,7 +210,7 @@
   document.querySelector('#syncResearchSheet').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
-    status('Syncing saved sessions to Google Sheets…');
+    status('Syncing Google Sheets, including existing Sheet records…');
     try {
       const result = await api('/api/research/sheets/sync', {method:'POST', body:'{}'});
       status(`Google Sheets confirmed ${result.row_count} rows across ${result.sheet_count} tabs.`);

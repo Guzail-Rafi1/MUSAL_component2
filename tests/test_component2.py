@@ -648,6 +648,20 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertTrue({'prompt', 'response', 'student_choice', 'final_submission'} <= {row['event_type'] for row in events})
         self.assertTrue(all(row['record_id'] for row in events))
 
+    def test_researcher_sync_sends_headers_when_local_database_is_empty(self):
+        receipt = {'ok': True, 'sheet_count': 2, 'row_count': 15}
+        with patch.object(run, 'STORE', self.store), patch.object(run, 'sync_google_sheets', return_value=receipt) as sync:
+            self.assertEqual(run.sync_research_sheet(), receipt)
+            dataset, _, _, sheet_id = sync.call_args.args
+            self.assertEqual(dataset['sessions'], [])
+            tables = build_google_sheets_payload(dataset, sheet_id)['tables']
+            self.assertEqual(list(tables), list(STUDY_SHEETS))
+            self.assertTrue(all(len(rows) == 1 and rows[0][0] == 'record_id' for rows in tables.values()))
+            sync.reset_mock()
+            with self.assertRaisesRegex(GoogleSheetsSyncError, 'session could not be found'):
+                run.sync_research_sheet('missing-session')
+            sync.assert_not_called()
+
     def test_workspace_checkpoints_and_optional_draft_snapshots(self):
         record = self.fixtures[0]
         activity = record['activities'][0]

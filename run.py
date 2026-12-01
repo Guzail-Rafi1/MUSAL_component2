@@ -777,11 +777,12 @@ def sync_research_sheet(session_code=None):
     with SHEETS_SYNC_LOCK:
         if session_code:
             detail = STORE.session_detail(session_code)
-            dataset = {**detail, 'sessions': [detail['session']]} if detail else {'sessions': []}
+            if not detail:
+                raise GoogleSheetsSyncError('The submitted session could not be found on this server.')
+            dataset = {**detail, 'sessions': [detail['session']]}
         else:
+            # The two-tab receiver can migrate records already in Sheets using headers alone.
             dataset = STORE.export_dataset(False)
-        if not dataset['sessions']:
-            raise GoogleSheetsSyncError('There are no saved sessions on this server to sync.')
         return sync_google_sheets(
             dataset, GOOGLE_SHEETS_WEBHOOK_URL,
             GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID,

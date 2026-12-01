@@ -36,7 +36,7 @@ with TemporaryDirectory(dir='.tmp') as directory:
             workbook.close()
         else:
             incoming.append(build_google_sheets_payload(dataset, '${id}'))
-    print(json.dumps({'legacy': legacy, 'incoming': incoming}))
+    print(json.dumps({'legacy': legacy, 'incoming': incoming, 'empty': build_google_sheets_payload({}, '${id}')}))
 `], {cwd: root, encoding: 'utf8'}));
 
 function environment() {
@@ -135,6 +135,22 @@ test('backup failure or an incorrect spreadsheet ID leaves every tab untouched',
   assert.equal(receiver.send({...fixtures.incoming[0], spreadsheet_id: 'different-sheet'}).error, 'invalid_payload');
   assert.deepEqual(Object.fromEntries(receiver.tabs), fixtures.legacy);
   assert.deepEqual(receiver.log, []);
+});
+
+test('a header-only retry migrates the existing sheet without local sessions or placeholder records', () => {
+  const receiver = environment();
+  const receipt = receiver.send(fixtures.empty);
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.spreadsheet_id, id);
+  assert.equal(receipt.sheet_count, 2);
+  assert.equal(receiver.log[0], 'backup');
+  assert.deepEqual(receiver.backup(), fixtures.legacy);
+  assert.deepEqual([...receiver.tabs.keys()], [activityTab, actionTab]);
+  const sessionColumn = receiver.tabs.get(activityTab)[0].indexOf('session_code');
+  const legacySessionColumn = fixtures.legacy['02_Activities'][0].indexOf('session_code');
+  assert.deepEqual(receiver.tabs.get(activityTab).slice(1).map(row => row[sessionColumn]),
+    fixtures.legacy['02_Activities'].slice(1).map(row => row[legacySessionColumn]));
+  assert.equal(receiver.send(fixtures.empty).row_count, receipt.row_count);
 });
 
 test('partial migration keeps the legacy tabs available and safely retries with the original backup', () => {
