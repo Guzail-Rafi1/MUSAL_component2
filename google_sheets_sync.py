@@ -1,15 +1,13 @@
 """Server-side Google Sheets snapshot sync through an approved Apps Script webhook."""
 from __future__ import annotations
 
-import io
 import json
 import urllib.request
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from openpyxl import load_workbook
-
-from research_export import SHEETS, build_workbook
+from research_store import REFLECTION_QUESTIONS
+from study_sheet_export import STUDY_SHEETS, build_study_tables
 
 
 class GoogleSheetsSyncError(RuntimeError):
@@ -17,20 +15,11 @@ class GoogleSheetsSyncError(RuntimeError):
 
 
 def build_google_sheets_payload(dataset, spreadsheet_id):
-    """Convert the exact 12-sheet research workbook into JSON-safe row arrays."""
-    workbook = load_workbook(io.BytesIO(build_workbook(dataset)), read_only=True, data_only=True)
-    tables = {}
-    for sheet_name in SHEETS:
-        worksheet = workbook[sheet_name]
-        tables[sheet_name] = [
-            ['' if value is None else value for value in row]
-            for row in worksheet.iter_rows(values_only=True)
-        ]
     return {
-        'schema': 'masul-component2-google-sheets-v1',
+        'schema': 'masul-component2-google-sheets-v2',
         'spreadsheet_id': spreadsheet_id,
-        'replace_snapshot': True,
-        'tables': tables
+        'reflection_questions': REFLECTION_QUESTIONS,
+        'tables': build_study_tables(dataset),
     }
 
 
@@ -41,7 +30,7 @@ def _validate_webhook_url(value):
 
 
 def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, timeout=45):
-    """Replace the configured spreadsheet tabs with the latest normalized snapshot."""
+    """Upsert activity and action rows into the existing spreadsheet."""
     _validate_webhook_url(webhook_url)
     if len(webhook_secret) < 24:
         raise GoogleSheetsSyncError('Google Sheets webhook secret must contain at least 24 characters.')
@@ -68,10 +57,20 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
     if not isinstance(result, dict) or result.get('ok') is not True:
         if isinstance(result, dict) and result.get('error') == 'unauthorized':
             raise GoogleSheetsSyncError('Apps Script rejected the shared secret. Check that both configured values match.')
+        if isinstance(result, dict) and result.get('error') == 'invalid_payload':
+            raise GoogleSheetsSyncError('Apps Script needs the two-tab webhook version. Redeploy the existing web app.')
+        if isinstance(result, dict) and result.get('error') == 'backup_failed':
+            raise GoogleSheetsSyncError('Apps Script could not create the backup in the spreadsheet’s Drive folder. Check its Drive permissions.')
         raise GoogleSheetsSyncError('Google Sheets webhook rejected the snapshot.')
+    backup_id = result.get('backup_id')
+    row_count = result.get('row_count')
+    if (result.get('schema') != payload['schema'] or result.get('spreadsheet_id') != spreadsheet_id
+            or result.get('sheet_count') != len(STUDY_SHEETS) or not isinstance(backup_id, str) or not backup_id
+            or backup_id == spreadsheet_id or type(row_count) is not int or row_count < 0):
+        raise GoogleSheetsSyncError('Apps Script did not confirm both tabs on the configured spreadsheet.')
     return {
         'ok': True,
         'spreadsheet_id': spreadsheet_id,
-        'sheet_count': int(result.get('sheet_count', len(SHEETS))),
-        'row_count': int(result.get('row_count', 0))
+        'sheet_count': len(STUDY_SHEETS),
+        'row_count': row_count,
     }

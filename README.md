@@ -85,7 +85,7 @@ The workbook maps the requested protocol records as follows:
 | Every research-relevant selected option | `03_Decisions`, with selection metadata also preserved in `08_AI_Summaries` |
 | Four protocol reflections | `07_Reflections`, one exact question and answer per row |
 
-`08_AI_Summaries` retains archived findings, their record IDs and the researcher's reviewed versions alongside local descriptive counts and phrase-overlap metadata. The same columns are available in the configured Google Sheets snapshot. [Research data model](RESEARCH_DATA_MODEL.md#summary-constraints)
+In the detailed Excel workbook, `08_AI_Summaries` retains archived findings, their record IDs and the researcher's reviewed versions alongside local descriptive counts and phrase-overlap metadata. [Research data model](RESEARCH_DATA_MODEL.md#summary-constraints)
 
 For a command-line export:
 
@@ -96,12 +96,12 @@ python run.py --export --approved-only
 
 ## Google Sheets deployment sync
 
-The deployed app can send the same normalized 12-sheet snapshot to spreadsheet `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du`. It is disabled until the Sheet owner deploys the included private receiver; the spreadsheet link alone does not grant write permission.
+The deployed app syncs two research tabs into the existing spreadsheet `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du`. **Student Activity Records** contains assignments and four reflections per activity. **AI Conversations & Actions** contains academic chat, choices, tool switches, writing checkpoints and submission events. [Existing Sheet migration and backup steps](deployment/README.md)
 
 1. Open the target Google Sheet and choose **Extensions > Apps Script**.
 2. Paste the complete contents of `deployment/MASUL_Google_Sheets_Webhook.gs` into the Apps Script editor.
 3. In **Project Settings > Script Properties**, create `MASUL_WEBHOOK_SECRET` with a random value of at least 24 characters. Do not put it in source control or frontend JavaScript.
-4. Choose **Deploy > New deployment > Web app**, execute it as the Sheet owner, and select an access policy allowed by the university. Copy the deployed URL ending in `/exec`.
+4. For the existing web app, choose **Deploy > Manage deployments**, edit it, and deploy a new version using the existing `/exec` URL. Execute as the Sheet owner under an access policy allowed by the university.
 5. Add these private server environment variables to the deployment platform, then restart the app:
 
 ```powershell
@@ -114,13 +114,13 @@ python run.py
 
 For local Windows testing, after completing steps 1–4, double-click `START_MASUL_GOOGLE_SHEETS.bat`. It securely prompts for the `/exec` URL and Script Property secret, keeps the secret only in the running process, and starts the app with Google sync enabled. Running plain `py run.py` intentionally starts without Google sync unless the environment variables are already configured.
 
-On each successful submission, the receiver refreshes only the named `01_Sessions` through `12_Overview` tabs with a current, duplicate-safe snapshot. Other tabs are left alone. If Google is temporarily unavailable, the normalized record remains available for retry/export and demo mode also writes the local Excel fallback. The participant receives a submission confirmation and researchers can review the saved record in the dashboard.
+On the first two-tab sync, the receiver backs up the entire spreadsheet in its original Drive folder before writing the new tabs. Later submissions update rows by stable record ID. If Google is temporarily unavailable, the normalized record remains available for retry through **Researcher → Retry Google Sheets sync**.
 
 Do not enable this for live participants unless the PI/HREC and university approve the Google Workspace account, Sheet access, retention, withdrawal, and storage workflow. A personal Google account is not approved research storage merely because the integration works.
 
 ## Data and privacy behavior
 
-- The activities record written responses and reflections. Activity 2 also records its explicit starting choice. Model exchanges are recorded when used. Tab events, hint usage, the fictional clock and tool durations are excluded.
+- The activities record written responses, reflections, academic choices and academic chat turns. Workspace switches and writing checkpoints are captured on deliberate tool changes and successful AI exchanges. Optional Activity 1 draft snapshots require the server permission flag and separate consent. The snapshots are excluded from OpenAI requests.
 - Each conversation turn is stored separately in chronological order; prompt-response pairs are derived during export.
 - Task responses, decisions, observed actions, and self-reports are separate. A selected verification/editing option is never treated as proof that the action occurred.
 - Final observed chatbot use is based on actual saved student prompts. If a participant initially selects independent work and later sends a prompt, the normalized route is `initial_independent_then_chatbot` and the final status is `chatbot_used`.

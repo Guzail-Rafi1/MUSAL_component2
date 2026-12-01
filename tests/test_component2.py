@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 import run
 from google_sheets_sync import GoogleSheetsSyncError, build_google_sheets_payload, sync_google_sheets
 from research_export import SHEETS, build_workbook
+from study_sheet_export import STUDY_SHEETS
 from research_store import REFLECTION_QUESTIONS, ResearchStore
 
 
@@ -50,7 +51,7 @@ class Component2ResearchTests(unittest.TestCase):
             turns = connection.execute("SELECT turn_number,role FROM ai_turns WHERE conversation_id='C2A1_SYNTHETIC_REAL_001' ORDER BY turn_number").fetchall()
             self.assertEqual([tuple(row) for row in turns], [(1,'student'),(2,'ai'),(3,'student'),(4,'ai')])
             self.assertIn('separating explanation', connection.execute("SELECT document_context FROM ai_turns WHERE turn_id='C2A1_SYNTHETIC_REAL_001-T1'").fetchone()[0])
-            self.assertEqual([row[0] for row in connection.execute('SELECT version FROM schema_migrations ORDER BY version')], [1, 2, 3, 4, 5])
+            self.assertEqual([row[0] for row in connection.execute('SELECT version FROM schema_migrations ORDER BY version')], [1, 2, 3, 4, 5, 6])
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM data_quality WHERE issue_code='incomplete_session'").fetchone()[0], 2)
 
     def test_exact_four_reflections_per_completed_activity(self):
@@ -341,10 +342,10 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertIn(stance['source_turn_id'], {row['turn_id'] for row in detail['dialogue_turns']})
                 self.assertEqual(next(row for row in detail['decisions'] if row['decision_type'] == 'tool_access')['observed_action'], 'opened_tool')
                 tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
-                turns_header, *turn_rows = tables['04_AI_Turns']
-                self.assertEqual(sum(row[turns_header.index('conversation_kind')] == 'scenario_dialogue' for row in turn_rows), 8)
-                self.assertEqual(len(tables['05_Prompt_Response_Pairs']), 2)
-                self.assertEqual(len(tables['07_Reflections']), 9)
+                events_header, *event_rows = tables[STUDY_SHEETS[1]]
+                self.assertEqual(sum(row[events_header.index('channel')] == 'scenario_dialogue' for row in event_rows), 8)
+                self.assertEqual(sum(row[events_header.index('event_type')] == 'prompt' for row in event_rows), 1)
+                self.assertEqual(len(tables[STUDY_SHEETS[0]]), 3)
                 with (patch.multiple(run, GOOGLE_SHEETS_ENABLED=True, ADMIN_KEY='synthetic-admin-key'),
                       patch.object(run, 'sync_google_sheets', side_effect=GoogleSheetsSyncError('Google returned HTTP 401.')) as sync):
                     calls = len(posted)
@@ -363,10 +364,10 @@ class Component2ResearchTests(unittest.TestCase):
                     self.assertEqual(status, 502)
                     self.assertIn('HTTP 401', json.loads(data)['error'])
                     sync.side_effect = None
-                    sync.return_value = {'ok': True, 'sheet_count': 12, 'row_count': 30}
+                    sync.return_value = {'ok': True, 'sheet_count': 2, 'row_count': 30}
                     status, data, _ = request('POST', '/api/research/sheets/sync', data={}, admin_key='synthetic-admin-key')
                     self.assertEqual(status, 200)
-                    self.assertEqual(json.loads(data)['sheet_count'], 12)
+                    self.assertEqual(json.loads(data)['sheet_count'], 2)
                     self.assertEqual([row['session_code'] for row in sync.call_args.args[0]['sessions']], [record['session_code']])
                 adaptive = {'session_code': str(uuid.uuid4()), 'conversation_id': activity2['conversation_id'],
                             'client_version': run.SCRIPTED_DIALOGUE_CLIENT_VERSION, 'answer': 'id submit samne', 'history': []}
@@ -448,7 +449,7 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual({row['decision_type'] for row in detail['decisions'] if row['self_reported']},
                          {'stated_advice', 'stated_disclosure', 'stated_disclosure_reason'})
         tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
-        self.assertTrue(any('is that even allowed?' in row for row in tables['04_AI_Turns']))
+        self.assertTrue(any('is that even allowed?' in row for row in tables[STUDY_SHEETS[1]]))
 
     def test_current_client_requires_a_verified_activity2_exchange(self):
         from types import SimpleNamespace
@@ -629,20 +630,53 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertIn('assignment_phrase_overlap_percent', summary_headers)
         self.assertNotIn('Component 3', ' '.join(workbook.sheetnames))
 
-    def test_google_sheets_payload_matches_normalized_workbook(self):
+    def test_google_sheets_payload_links_both_research_tabs(self):
         self.load_fixtures()
         payload = build_google_sheets_payload(
             self.store.export_dataset(),
             '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
         )
-        self.assertEqual(payload['schema'], 'masul-component2-google-sheets-v1')
-        self.assertTrue(payload['replace_snapshot'])
-        self.assertEqual(list(payload['tables']), SHEETS)
-        self.assertEqual(len(payload['tables']['01_Sessions']), 4)
-        self.assertEqual(len(payload['tables']['02_Activities']), 5)
-        self.assertEqual(len(payload['tables']['07_Reflections']), 13)
-        self.assertIn('turn_id', payload['tables']['04_AI_Turns'][0])
-        self.assertIn('final_ai_use_status', payload['tables']['08_AI_Summaries'][0])
+        self.assertEqual(payload['schema'], 'masul-component2-google-sheets-v2')
+        self.assertEqual(list(payload['tables']), list(STUDY_SHEETS))
+        headings, *activities = payload['tables'][STUDY_SHEETS[0]]
+        self.assertEqual(len(activities), 4)
+        first = dict(zip(headings, activities[0]))
+        self.assertTrue(all(first[f'reflection_{index}'] for index in range(1, 5)))
+        self.assertTrue(first['final_response'])
+        headings, *events = payload['tables'][STUDY_SHEETS[1]]
+        events = [dict(zip(headings, row)) for row in events]
+        self.assertTrue({'prompt', 'response', 'student_choice', 'final_submission'} <= {row['event_type'] for row in events})
+        self.assertTrue(all(row['record_id'] for row in events))
+
+    def test_workspace_checkpoints_and_optional_draft_snapshots(self):
+        record = self.fixtures[0]
+        activity = record['activities'][0]
+        record['draft_snapshot_consent'] = True
+        time = '2026-12-01T15:01:02.000Z'
+        activity['workspace_actions'] = [
+            {'action_type': 'tool_switch', 'from_tool': 'document', 'to_tool': 'chat', 'occurred_at': time, 'draft_word_count': 2},
+            {'action_type': 'before_ai', 'source_turn_id': activity['turns'][0]['turn_id'],
+             'occurred_at': time, 'draft_word_count': 2, 'draft_snapshot': 'Fictional draft.'},
+            {'action_type': 'after_ai', 'source_turn_id': activity['turns'][1]['turn_id'],
+             'occurred_at': time, 'draft_word_count': 3, 'draft_snapshot': 'Contact sample@example.test.'},
+        ]
+        with patch.object(run, 'DRAFT_SNAPSHOTS_ENABLED', False):
+            blocked = run.normalise_payload(record)['activities'][0]['workspace_actions']
+            self.assertTrue(all(event['draft_snapshot'] is None for event in blocked))
+        with patch.object(run, 'DRAFT_SNAPSHOTS_ENABLED', True):
+            without_consent = run.normalise_payload({**record, 'draft_snapshot_consent': False})['activities'][0]['workspace_actions']
+            self.assertTrue(all(event['draft_snapshot'] is None for event in without_consent))
+            self.store.submit(run.normalise_payload(record))
+        actions = self.store.session_detail(record['session_code'])['workspace_actions']
+        self.assertEqual(actions[1]['draft_snapshot'], 'Fictional draft.')
+        self.assertIsNone(actions[2]['draft_snapshot'])
+        self.assertEqual(actions[2]['redaction_count'], 1)
+        rows = build_google_sheets_payload(self.store.export_dataset(), 'sheet')['tables'][STUDY_SHEETS[1]]
+        self.assertTrue(any('Fictional draft.' in row for row in rows))
+        self.assertNotIn('sample@example.test', json.dumps(rows))
+        activity['workspace_actions'][2]['source_turn_id'] = activity['turns'][0]['turn_id']
+        with self.assertRaisesRegex(ValueError, 'missing its academic AI turn'):
+            run.normalise_payload(record)
 
     def test_sheets_sync_diagnoses_web_app_permissions_and_rejected_secret(self):
         self.load_fixtures()
@@ -667,7 +701,7 @@ class Component2ResearchTests(unittest.TestCase):
                 return False
 
             def read(self, *_args):
-                return b'{"ok":true,"sheet_count":12,"row_count":42}'
+                return b'{"ok":true,"schema":"masul-component2-google-sheets-v2","spreadsheet_id":"1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du","backup_id":"separate-backup-id","sheet_count":2,"row_count":42}'
 
         with patch('google_sheets_sync.urllib.request.urlopen', return_value=FakeResponse()) as request:
             result = sync_google_sheets(
@@ -677,11 +711,11 @@ class Component2ResearchTests(unittest.TestCase):
                 '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
             )
         self.assertTrue(result['ok'])
-        self.assertEqual(result['sheet_count'], 12)
+        self.assertEqual(result['sheet_count'], 2)
         sent_request = request.call_args.args[0]
         sent_payload = json.loads(sent_request.data.decode('utf-8'))
         self.assertEqual(sent_payload['webhook_secret'], 'synthetic-test-secret-1234567890')
-        self.assertEqual(set(sent_payload['tables']), set(SHEETS))
+        self.assertEqual(set(sent_payload['tables']), set(STUDY_SHEETS))
         with self.assertRaises(GoogleSheetsSyncError):
             sync_google_sheets({}, 'https://example.com/not-google', 'x' * 24, 'valid-id')
 
@@ -742,8 +776,9 @@ class Component2ResearchTests(unittest.TestCase):
         edited = {**draft, 'observed_actions': [{'text': 'The participant received a reply.',
                                                'evidence_ids': [detail['turns'][1]['turn_id']]}]}
         self.store.review_summary(summary_id, 'edited', edited)
-        tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
-        summaries = tables['08_AI_Summaries']
+        full_workbook = load_workbook(io.BytesIO(build_workbook(self.store.export_dataset())), read_only=True)
+        summaries = list(full_workbook['08_AI_Summaries'].values)
+        full_workbook.close()
         row = dict(zip(summaries[0], summaries[1]))
         self.assertEqual(row['summary_review_label'], 'AI-generated — Researcher Edited')
         self.assertIn(detail['turns'][1]['turn_id'], row['reviewed_observed_actions'])

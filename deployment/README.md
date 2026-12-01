@@ -1,21 +1,16 @@
-# Connect MASUL to the target Google Sheet
+# Update the existing MASUL Google Sheet
 
-The app is prepared for spreadsheet `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du`, but Google must authorize a receiver before the server can write to it.
+The active destination is spreadsheet `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du`. The two-tab webhook uses the same spreadsheet ID and shared secret.
 
-1. In the target Sheet, open **Extensions > Apps Script**.
-2. Replace the editor contents with `MASUL_Google_Sheets_Webhook.gs` from this folder.
-3. Open **Project Settings > Script Properties** and add:
-   - Property: `MASUL_WEBHOOK_SECRET`
-   - Value: a private random string of at least 24 characters
-4. Select **Deploy > New deployment > Web app**.
-5. Run as the Sheet owner and use the access policy approved for the research deployment.
-6. Copy the `/exec` deployment URL.
-7. Put the URL and matching secret in the server environment as described in the main `README.md`; never add either value to `static/` or commit the secret.
+1. Open **Extensions → Apps Script** in the linked Sheet. Replace the webhook code with `MASUL_Google_Sheets_Webhook.gs` and save it.
+2. Run **prepareMasulBackup** from the script editor as the owner. Authorize Drive access if Google prompts you. Verify the backup URL in the execution log. The copy goes into the original spreadsheet's Drive folder, which must be approved for MASUL data. An authenticated sync also creates the backup if it has yet to be created.
+3. Open **Deploy → Manage deployments**, edit the existing web app, choose **New version**, and deploy it. Use the owner as the execution identity and the permitted web app access policy. Editing this deployment keeps the `/exec` URL. Keep the existing `MASUL_WEBHOOK_SECRET` Script Property and its matching Render value.
+4. In MASUL, open **Researcher → Retry Google Sheets sync** with the researcher key. Confirm the receipt for the two tabs. Then submit one fictional demo session and confirm its rows appear in the same spreadsheet.
 
-For local Windows testing, return to the project folder and run `START_MASUL_GOOGLE_SHEETS.bat`. The current `/exec` deployment URL is already configured in that launcher; enter only the matching Script Property secret when prompted. A successful startup prints `Google Sheets sync: enabled`.
+The first successful sync carries existing activities, decisions, conversations, assignments and reflections into the two new tabs. The full pre-migration copy includes all original tabs and is recorded in `MASUL_TWO_TAB_BACKUP_ID`. The script removes the 12 legacy MASUL tabs after both replacement tabs have been written. Other worksheet tabs are preserved. Retry updates match stable record IDs, so existing rows survive when the server sends only a new session.
 
-The receiver creates or refreshes these tabs only:
+**Student Activity Records** has one row per activity, the separate final response and all four protocol reflections. **AI Conversations & Actions** has academic chat turns, scenario dialogue, choices, workspace switches, writing and chat checkpoints, and final submission events. Word counts describe observed draft states, and the export has no AI-authorship percentage.
 
-`01_Sessions`, `02_Activities`, `03_Decisions`, `04_AI_Turns`, `05_Prompt_Response_Pairs`, `06_Task_Responses`, `07_Reflections`, `08_AI_Summaries`, `09_Research_Coding`, `10_Data_Quality`, `11_Data_Dictionary`, and `12_Overview`.
+Draft snapshot text is disabled by default. After approval, set `MASUL_DRAFT_SNAPSHOTS_ENABLED=1` for authorized synthetic testing and collect the separate participant opt-in. Activity 1 snapshots are withheld when identifier screening flags the text. Snapshots are separate research records outside the OpenAI requests.
 
-Each update is a complete normalized snapshot, so retrying does not duplicate participant rows. The receiver does not delete unrelated Sheet tabs.
+For local testing, keep the existing `/exec` URL and enter the matching secret when launching `START_MASUL_GOOGLE_SHEETS.bat`. Use a separate approved synthetic setup for tests that write data.

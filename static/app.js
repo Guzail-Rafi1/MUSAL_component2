@@ -30,7 +30,7 @@ function newActivity(id) {
   return {
     id, scenario: ACTIVITIES[id].scenario,
     conversation_id: `C2A${id}_${randomId().replaceAll('-', '')}`,
-    completion_status: 'incomplete', decisions: [], turns: [], dialogue: [], task_response: '',
+    completion_status: 'incomplete', decisions: [], turns: [], dialogue: [], workspaceActions: [], task_response: '',
     reflections: ['', '', '', ''], selfcheck: false, tab: 'brief',
     promptDraft: '', pending: '', chatStatus: '', chatRetry: false
   };
@@ -38,7 +38,7 @@ function newActivity(id) {
 
 const state = {
   sessionCode: randomId(), consent: false, activities: [newActivity(1), newActivity(2)],
-  status: {demo_access: false}, submitted: false, submitting: false,
+  status: {demo_access: false}, submitted: false, submitting: false, draftSnapshots: false,
   fictionalSubmitted: false, researchSaveAttempted: false, notices: new Set(), maya: []
 };
 let current = null;
@@ -54,6 +54,27 @@ const publicPreview = () => state.previewRun || !state.status.demo_access;
 const liveChatAvailable = () => state.status.model_connection === 'configured';
 const consentCopy = 'I have read the participant information, understand participation is voluntary and non-assessed, and consent to the Component 2 activities and submission of the de-identified interaction records.';
 const eligibilityLabel = 'I confirm I am 18 or older and a higher-education student, or I am testing the demo using fictional data only.';
+
+function writingCheckpoint(activity, includeDraft = false) {
+  const document = activity.task_response.slice(0, 12000);
+  return {
+    occurred_at: new Date().toISOString(), draft_word_count: document.match(/\S+/g)?.length || 0,
+    ...(includeDraft && state.draftSnapshots && activity.id === 1 && !IDENTIFIER.test(document) ? {draft_snapshot: document} : {})
+  };
+}
+
+function recordWorkspaceAction(activity, action, fields = {}) {
+  const limit = action === 'before_ai' || action === 'after_ai' ? 200 : 120;
+  if (state.consent && activity.workspaceActions.length < limit) {
+    activity.workspaceActions.push({...writingCheckpoint(activity), ...fields, action_type: action});
+  }
+}
+
+function recordToolSwitch(activity, from, to) {
+  if (from !== to && [from, to].some((tool) => tool === 'document' || tool === 'chat')) {
+    recordWorkspaceAction(activity, 'tool_switch', {from_tool: from, to_tool: to});
+  }
+}
 
 function announce(message) {
   const toast = $('#toast');
@@ -154,11 +175,13 @@ function renderBody(scene) {
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
         <p class="small-note" data-chat-ready hidden>Academic AI messages and earlier story chats with Maya are sent to OpenAI. Your Activity 1 document is collected separately if you submit. Use fictional content only.</p>
+        <p class="small-note">If you submit, the record includes workspace switches and word counts at writing and chat checkpoints.</p>
         <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
         <p class="small-note" data-preview-only hidden>You can play the preview and choose whether to save a fictional demo record at the end.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
         ${check('eligibility', eligibilityLabel)}
         ${check('consent', consentCopy)}
+        ${state.status.draft_snapshots_enabled ? check('draftSnapshotConsent', 'Optional: include fictional Activity 1 draft snapshots from before and after academic AI exchanges in my research record.') : ''}
         <div class="action-row">${button('Enter the story', 'startStory')}${button('Back', 'backHome', 'button-secondary')}</div>`;
     case 'alarm':
     case 'phone':
@@ -609,6 +632,7 @@ function mountScene(id, {focus = true} = {}) {
     if (!$('#eligibility', root).checked || !$('#consent', root).checked) return announce('Confirm eligibility and consent to begin.');
     state.previewRun = publicPreview();
     state.consent = true;
+    state.draftSnapshots = Boolean(state.status.draft_snapshots_enabled && $('#draftSnapshotConsent', root)?.checked);
     mountScene('P01');
   });
   if (scene.layout === 'phone' || scene.conversation) {
@@ -944,6 +968,7 @@ function setupWorkspace(root, scene, signal) {
     brief.setAttribute('aria-labelledby', split ? 'briefTitle2' : 'tab-brief');
   };
   const select = (name, focus = false, userSelected = false) => {
+    if (userSelected) recordToolSwitch(activity, activity.tab, name);
     const openedChat = userSelected && name === 'chat' && activity.tab !== 'chat';
     activity.tab = name;
     for (const tab of tabs) {
@@ -1004,7 +1029,10 @@ function setupWorkspace(root, scene, signal) {
       else if (IDENTIFIER.test(activity.task_response)) {
         status.textContent = 'Remove possible identifying information from your notes.';
         select('document', true);
-      } else mountScene('A2_DISCUSS');
+      } else {
+        recordWorkspaceAction(activity, 'writing_checkpoint');
+        mountScene('A2_DISCUSS');
+      }
     } else if (!activity.task_response.trim() || (disclosure && !disclosure.value.trim())) {
       status.textContent = 'Complete the fictional response in the document.';
       select('document', true);
@@ -1013,6 +1041,7 @@ function setupWorkspace(root, scene, signal) {
       select('document', true);
     } else {
       activity.task_response = activity.task_response.trim();
+      recordWorkspaceAction(activity, 'writing_checkpoint');
       mountScene(`A${id}_REFLECTION`);
     }
   });
@@ -1124,6 +1153,7 @@ async function sendAI(activity) {
   const previous = activity.turns.at(-1);
   const promptId = `${activity.conversation_id}-T${activity.turns.length + 1}`;
   const createdAt = new Date().toISOString();
+  const beforeWriting = writingCheckpoint(activity, true);
   activity.pending = prompt;
   activity.chatStatus = 'The assistant is working on your reply…';
   const slow = setTimeout(() => {
@@ -1154,6 +1184,8 @@ async function sendAI(activity) {
       created_at: new Date().toISOString(), follow_up_to_turn_id: promptId,
       redaction_count: Number(response.response_redaction_count || 0), exchange_proof: response.exchange_proof
     });
+    recordWorkspaceAction(activity, 'before_ai', {...beforeWriting, source_turn_id: promptId});
+    recordWorkspaceAction(activity, 'after_ai', {...writingCheckpoint(activity, true), source_turn_id: activity.turns.at(-1).turn_id});
     activity.promptDraft = '';
     activity.chatRetry = false;
     activity.chatStatus = 'Reply received.';
@@ -1230,11 +1262,13 @@ function setupReflection(root, id) {
 function approvedResearchPayload() {
   return {
     session_code: state.sessionCode, component2_consent: state.consent,
+    draft_snapshot_consent: state.draftSnapshots,
     protocol_version: state.status.protocol_version || 'component2-protocol-v1.0-interface-adaptation-pending-pi-review',
     client_version: state.status.activity2_dilemma ? ACTIVITY2_DIALOGUE_CLIENT_VERSION : CLIENT_VERSION,
     activities: state.activities.map((activity) => ({
       id: activity.id, scenario: activity.scenario, conversation_id: activity.conversation_id,
       completion_status: activity.completion_status, decisions: activity.decisions, turns: activity.turns,
+      workspace_actions: activity.workspaceActions,
       ...(activity.id === 2 && state.status.activity2_dilemma ? {
         dialogue: activity.dialogue.map(({next_prompt, ...exchange}) => exchange)
       } : {}),
@@ -1331,6 +1365,7 @@ function leaveStudy() {
   sessionScope = new AbortController();
   state.activities = [newActivity(1), newActivity(2)];
   state.consent = false;
+  state.draftSnapshots = false;
   state.fictionalSubmitted = false;
   state.maya = [];
   state.sessionCode = randomId();
@@ -1347,6 +1382,7 @@ $('#activityChatButton').addEventListener('click', () => showActivityChat(active
 
 function showActivityChat(activity) {
   if (!activity || activityChatDialog.open) return;
+  if (current === `A${activity.id}_WORK`) recordToolSwitch(activity, activity.tab, 'chat');
   activityChatDialog.dataset.activityChat = activity.id;
   $('#activityChatContext').textContent = `Activity ${activity.id} · ${ACTIVITIES[activity.id].name}`;
   const recordNotice = publicPreview() ? '' : ' Prompts and replies are included if you submit.';
@@ -1357,6 +1393,8 @@ function showActivityChat(activity) {
 }
 activityChatDialog.addEventListener('close', () => {
   if (activityChatDialog.open) return;
+  const activity = state.activities[Number(activityChatDialog.dataset.activityChat) - 1];
+  if (activity && current === `A${activity.id}_WORK`) recordToolSwitch(activity, 'chat', activity.tab);
   delete activityChatDialog.dataset.activityChat;
   $('[data-chat-history]', activityChatDialog).replaceChildren();
   $('[data-chat-input]', activityChatDialog).value = '';

@@ -663,6 +663,7 @@ try {
     await click('#startStory');
     assert.equal(await evaluate("document.querySelector('#CONSENT') !== null"), true);
     await check('eligibility', 'consent');
+    if (index === 0 && status.draft_snapshots_enabled) await check('draftSnapshotConsent');
     await click('#startStory');
     await screen('P01');
     await checkPhoneFrame('stopAlarm');
@@ -778,6 +779,13 @@ try {
     assert.ok(detail.turns.every((turn) => !turn.simulated && /^gpt-/.test(turn.model_name)));
     assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 2 : 0);
     assert.ok(detail.turns.every((turn) => !turn.document_context));
+    assert.ok(detail.workspace_actions.some((row) => row.action_type === 'tool_switch' && row.to_tool === 'document'));
+    assert.ok(detail.workspace_actions.some((row) => row.action_type === 'writing_checkpoint'));
+    const checkpoints = detail.workspace_actions.filter((row) => ['before_ai', 'after_ai'].includes(row.action_type));
+    assert.equal(checkpoints.length, detail.turns.length);
+    assert.ok(checkpoints.every((row) => detail.turns.some((turn) => turn.turn_id === row.source_turn_id)));
+    const drafts = checkpoints.filter((row) => row.draft_snapshot);
+    assert.equal(drafts.length, index === 0 && status.draft_snapshots_enabled ? 4 : 0);
     assert.equal(detail.task_responses.find((row) => row.activity_id === 1).response_text,
       `Fictional work for activity 1 in branch ${index}.`);
     assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint|fictionalSubmitted|AI and Learning\.docx/i);

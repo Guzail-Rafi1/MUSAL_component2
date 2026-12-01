@@ -13,6 +13,7 @@ The migration in `migrations/001_component2_research.sql` creates normalized SQL
 | `ai_turns` | one student or AI message, with document context retained for historical turns only | `turn_id`, `conversation_id`, `turn_number` |
 | `task_responses` | one fictional response per activity | `session_code`, `activity_id` |
 | `reflections` | one exact protocol question/answer | `session_code`, `activity_id`, `question_number` |
+| `workspace_actions` | one deliberate tool switch or writing checkpoint, with optional consented Activity 1 draft text | `action_id`, `session_code`, `activity_id`, optional `source_turn_id` |
 | `ai_summaries` | descriptive AI-use observations, archived summaries, and the evidence-based draft and reviewed findings for one activity | `session_code`, `activity_id` |
 | `research_coding` | one provisional category suggestion | `coding_id`, `session_code`, `activity_id` |
 | `data_quality` | one missing/simulated/privacy issue | `quality_id`, optional `activity_id` |
@@ -58,4 +59,10 @@ The intake flags incomplete sessions, missing prompts/replies/task responses/ref
 
 OpenAI research analysis and summary generation are disabled. Local event counts, descriptive overlap measures and rule-based coding remain available to researchers. New rows retain the existing summary schema and mark `ai_generated=0`.
 
-Migration `005_evidence_summaries.sql` stores historical model drafts and their provenance alongside separate reviewed versions. Researchers can approve, edit or reject an archived draft with a note. The application checks cited record IDs locally, creates an audit record and preserves the original findings. `08_AI_Summaries` exports the archived findings and supporting IDs for Excel and the configured Google Sheets snapshot.
+Migration `005_evidence_summaries.sql` stores historical model drafts and their provenance alongside separate reviewed versions. Researchers can approve, edit or reject an archived draft with a note. The application checks cited record IDs locally, creates an audit record and preserves the original findings. The detailed Excel workbook retains the archived findings and supporting IDs.
+
+## Workspace checkpoints and Google Sheets
+
+Migration `006_workspace_actions.sql` records word counts at tool switches, before a successful academic AI exchange, on receipt of its reply and when leaving the writing workspace to continue. A checkpoint measures the draft at that moment. It does not establish authorship or even whether AI text was used. Free-text snapshots require `MASUL_DRAFT_SNAPSHOTS_ENABLED=1` in the synthetic deployment and individual consent. Activity 1 snapshots use the existing identifier screening and stay outside the academic chat request.
+
+The linked Google Sheet projects one row per activity into **Student Activity Records**, including the four reflection answers. **AI Conversations & Actions** contains the underlying events joined by anonymous session and activity. The legacy workbook copy preserves earlier fields and sheet-only history. The two operational tabs upsert by record ID.

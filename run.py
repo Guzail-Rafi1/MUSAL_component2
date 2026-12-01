@@ -29,12 +29,14 @@ from research_store import (
     GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
     LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENT_VERSION, ResearchStore, requires_ai_exchange,
 )
+from workspace_actions import normalise_workspace_actions
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / 'static'
 HOST = os.environ.get('MASUL_HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT') or os.environ.get('MASUL_PORT', '8766'))
 APPROVED = os.environ.get('MASUL_APPROVED', '') == '1'
+DRAFT_SNAPSHOTS_ENABLED = not APPROVED and os.environ.get('MASUL_DRAFT_SNAPSHOTS_ENABLED', '') == '1'
 DATA_DIR_SETTING = os.environ.get('MASUL_DATA_DIR', '').strip()
 DATA_DIR = Path(DATA_DIR_SETTING) if DATA_DIR_SETTING else None
 ADMIN_KEY = os.environ.get('MASUL_ADMIN_KEY', '')
@@ -461,7 +463,7 @@ def normalise_payload(body):
         raise ValueError('This build accepts synthetic demo submissions only.')
     if not isinstance(body, dict) or contains_forbidden_key(body):
         raise ValueError('Identifying, story-only, audio, grading, interview, and Component 3 fields are prohibited.')
-    _keys(body, {'session_code','component2_consent','protocol_version','client_version','activities'}, 'session')
+    _keys(body, {'session_code','component2_consent','protocol_version','client_version','activities','draft_snapshot_consent'}, 'session')
     if not SESSION_CODE.fullmatch(str(body.get('session_code', ''))):
         raise ValueError('Missing anonymous session code.')
     if body.get('component2_consent') is not True:
@@ -474,6 +476,9 @@ def normalise_payload(body):
         'protocol_version': str(body.get('protocol_version') or PROTOCOL_VERSION)[:100],
         'client_version': str(body.get('client_version') or 'story-client-v2')[:100], 'activities': []
     }
+    capture_snapshots = DRAFT_SNAPSHOTS_ENABLED and body.get('draft_snapshot_consent') is True
+    if 'draft_snapshot_consent' in body:
+        output['draft_snapshot_consent'] = capture_snapshots
     client_version = output['client_version']
     complete_study = client_version in COMPLETED_STUDY_CLIENTS
     live = client_version in LIVE_CLIENTS
@@ -484,7 +489,8 @@ def normalise_payload(body):
     for expected, activity in enumerate(activities, 1):
         if not isinstance(activity, dict):
             raise ValueError('Invalid activity record.')
-        fields = {'id','scenario','tool','conversation_id','completion_status','decisions','turns','task_response','reflections','selfcheck','redaction_count'}
+        fields = {'id','scenario','tool','conversation_id','completion_status','decisions','turns','task_response','reflections',
+                  'selfcheck','redaction_count','workspace_actions'}
         _keys(activity, fields | {'dialogue'} if dialogue_demo and expected == 2 else fields, 'activity')
         aid = int(activity.get('id', 0))
         if aid != expected or aid not in (1, 2) or activity.get('scenario') != ('A' if aid == 1 else 'B'):
@@ -559,6 +565,10 @@ def normalise_payload(body):
         ai_required = requires_ai_exchange(aid, client_version)
         if live and (ai_required or clean_activity['turns']):
             verify_exchanges(output['session_code'], clean_activity, proofs)
+        if 'workspace_actions' in activity:
+            actions = normalise_workspace_actions(activity['workspace_actions'], clean_activity, capture_snapshots)
+            clean_activity['workspace_actions'] = actions
+            clean_activity['redaction_count'] += sum(action['redaction_count'] for action in actions)
         if live:
             clean_activity['tool'] = 'OpenAI API'
         if clean_activity['completion_status'] == 'complete':
@@ -763,9 +773,13 @@ def save_demo_excel_snapshot():
     return DEMO_XLSX
 
 
-def sync_research_sheet():
+def sync_research_sheet(session_code=None):
     with SHEETS_SYNC_LOCK:
-        dataset = STORE.export_dataset(False)
+        if session_code:
+            detail = STORE.session_detail(session_code)
+            dataset = {**detail, 'sessions': [detail['session']]} if detail else {'sessions': []}
+        else:
+            dataset = STORE.export_dataset(False)
         if not dataset['sessions']:
             raise GoogleSheetsSyncError('There are no saved sessions on this server to sync.')
         return sync_google_sheets(
@@ -836,6 +850,7 @@ class Handler(SimpleHTTPRequestHandler):
                                             'negative_disclosure_pattern': NEGATIVE_DISCLOSURE.pattern,
                                             'negative_reason_question': ACTIVITY2_NEGATIVE_REASON_QUESTION},
                                         'analysis_enabled': False, 'approved_storage_enabled': False,
+                                        'draft_snapshots_enabled': DRAFT_SNAPSHOTS_ENABLED,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):
             if not authorised(self.headers):
@@ -986,7 +1001,7 @@ class Handler(SimpleHTTPRequestHandler):
             sheets_result = {'enabled': GOOGLE_SHEETS_ENABLED, 'synced': False}
             if GOOGLE_SHEETS_ENABLED:
                 try:
-                    synced = sync_research_sheet()
+                    synced = sync_research_sheet(payload['session_code'])
                     sheets_result.update({'synced': True, 'sheet_count': synced['sheet_count'], 'row_count': synced['row_count']})
                 except GoogleSheetsSyncError as error:
                     print(f'Google Sheets sync failed: {error}', flush=True)

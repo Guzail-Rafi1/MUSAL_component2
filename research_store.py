@@ -392,6 +392,13 @@ class ResearchStore:
                  int(turn.get('redaction_count', 0)), turn.get('created_at') or now, turn.get('document_context', ''))
             )
 
+        connection.executemany(
+            'INSERT INTO workspace_actions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            ((f'{conversation_id}-W{index}', session_code, activity_id, index, row['action_type'], row['from_tool'], row['to_tool'],
+              row['draft_word_count'], row['draft_snapshot'], row['occurred_at'], row['source_turn_id'], row['redaction_count'])
+             for index, row in enumerate(activity.get('workspace_actions', []), 1)),
+        )
+
         output_decision = next((item for item in reversed(activity.get('decisions', [])) if item.get('decision_type') == 'output_handling'), None)
         action_id = output_decision.get('selected_option_id') if output_decision else None
         action_label = output_decision.get('selected_option_label') if output_decision else None
@@ -540,6 +547,7 @@ class ResearchStore:
             result = {'session': dict(session)}
             for key, table, order in (
                 ('activities', 'activities', 'activity_id'), ('decisions', 'decisions', 'activity_id,decision_sequence'),
+                ('workspace_actions', 'workspace_actions', 'activity_id,action_sequence'),
                 ('dialogue_turns', 'activity_dialogue', 'activity_id,turn_number'),
                 ('turns', 'ai_turns', 'activity_id,turn_number'), ('task_responses', 'task_responses', 'activity_id'),
                 ('reflections', 'reflections', 'activity_id,question_number'), ('summaries', 'ai_summaries', 'activity_id'),
@@ -633,11 +641,12 @@ class ResearchStore:
             sessions = [dict(row) for row in connection.execute(f'SELECT * FROM sessions {where} ORDER BY created_at,session_code').fetchall()]
             session_codes = [row['session_code'] for row in sessions]
             if not session_codes:
-                return {key: [] for key in ('sessions','activities','decisions','turns','dialogue_turns','task_responses','reflections','summaries','coding','quality')}
+                return {key: [] for key in ('sessions','activities','decisions','workspace_actions','turns','dialogue_turns','task_responses','reflections','summaries','coding','quality')}
             placeholders = ','.join('?' for _ in session_codes)
             dataset = {'sessions': sessions}
             for key, table, order in (
                 ('activities','activities','session_code,activity_id'), ('decisions','decisions','session_code,activity_id,decision_sequence'),
+                ('workspace_actions','workspace_actions','session_code,activity_id,action_sequence'),
                 ('dialogue_turns','activity_dialogue','session_code,activity_id,turn_number'),
                 ('turns','ai_turns','session_code,activity_id,turn_number'), ('task_responses','task_responses','session_code,activity_id'),
                 ('reflections','reflections','session_code,activity_id,question_number'), ('summaries','ai_summaries','session_code,activity_id'),
