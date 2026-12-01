@@ -21,6 +21,7 @@ const ADVICE = [
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const status = await fetch(new URL('/api/status', appUrl)).then((response) => response.json());
 assert.equal(status.synthetic_only, true, 'Browser tests submit fictional data only');
+assert.equal(status.analysis_enabled, false, 'OpenAI research analysis is disabled');
 assert.equal(status.google_sheets_sync_enabled, false, 'Disable Google Sheets sync for browser tests');
 assert.equal(status.model_connection, 'configured', 'Configure OpenAI on the synthetic test server');
 const publicChat = await fetch(new URL('/api/maya', appUrl), {
@@ -275,6 +276,7 @@ async function workspace(id, index) {
       window.fetch = (...args) => {
         if (args[0] !== '/api/ai') return original(...args);
         window.fetch = original;
+        window.activity1ChatRequest = JSON.parse(args[1].body);
         return new Promise(resolve => {
           window.releaseActivityChat = () => resolve(original(...args));
         });
@@ -282,6 +284,8 @@ async function workspace(id, index) {
     })()`);
     await click('#activityChatDialog [data-chat-send]');
     await waitFor('Boolean(window.releaseActivityChat)', 'held AI request');
+    assert.equal(await evaluate("Object.hasOwn(window.activity1ChatRequest, 'document_context')"), false);
+    assert.ok(!(await evaluate('JSON.stringify(window.activity1ChatRequest)')).includes(response));
     await closeActivityAssistant();
     assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), 'document');
     await evaluate('window.releaseActivityChat()');
@@ -773,13 +777,17 @@ try {
     assert.equal(detail.activities[1].prompt_count, index === 0 ? 2 : 1);
     assert.ok(detail.turns.every((turn) => !turn.simulated && /^gpt-/.test(turn.model_name)));
     assert.equal(detail.turns.filter((turn) => turn.role === 'student' && turn.follow_up_to_turn_id).length, index === 0 ? 2 : 0);
-    assert.equal(detail.turns.some((turn) => turn.document_context), index === 0);
+    assert.ok(detail.turns.every((turn) => !turn.document_context));
+    assert.equal(detail.task_responses.find((row) => row.activity_id === 1).response_text,
+      `Fictional work for activity 1 in branch ${index}.`);
     assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint|fictionalSubmitted|AI and Learning\.docx/i);
+    assert.doesNotMatch(await evaluate('JSON.stringify([localStorage, sessionStorage])'), /oak tree/i);
     assert.equal(detail.reflections.length, 8);
     assert.deepEqual(detail.summaries.map((summary) => summary.ai_use_requirement_status),
       [index === 0 ? 'optional_used' : 'not_required_not_used', 'met']);
     await click('#closeStudy');
     await screen('LEFT');
+    assert.equal(await evaluate('state.maya.length'), 0);
     assert.match(await evaluate("document.querySelector('#LEFT').textContent"), /Your research record was saved/);
     console.log(`PASS branch ${index + 1}, required Activity 2 AI exchange, Maya dialogue, eight reflections, fictional ending and confirmed research save`);
   }

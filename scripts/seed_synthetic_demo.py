@@ -14,7 +14,7 @@ def main():
     fixtures = json.loads((ROOT / 'examples' / 'synthetic_component2_sessions.json').read_text(encoding='utf-8'))
     inserted = duplicates = 0
     for record in fixtures:
-        result = run.STORE.submit(run.normalise_payload(record), analysis_enabled=False)
+        result = run.STORE.submit(run.normalise_payload(record))
         duplicates += int(result['duplicate'])
         inserted += int(not result['duplicate'])
     workbook = run.save_demo_excel_snapshot()

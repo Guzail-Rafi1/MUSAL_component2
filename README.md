@@ -4,7 +4,7 @@ MASUL Component 2 is a screen-by-screen campus story with a normalized research 
 
 The participant flow runs from consent through the looping alarm, Maya’s messages, breakfast, transport and the library. Every scene has a short navigation tip. The side clock advances with the story and shows the fictional time remaining after the deadline reveal. It never blocks progress. The library dialogue opens Activity 1 directly in the laptop, with separate Assignment, Document, AI chat and Resources tabs. Each activity requires the fictional response and its four protocol reflections before final privacy review. In the private synthetic demo, Activity 2 requires one completed academic AI exchange before continuing to Maya. Both activities offer optional chat in the public preview. This deployment supports synthetic sessions only.
 
-Maya uses separate character and scene instructions. The phone and library chats before Activity 1 share recent messages held in browser memory. Those conversations, story selections and the fictional clock stay outside the research record. Navigation pop-ups explain controls and can be dismissed. When the participant sends a message to the Activity 1 assistant, the record retains the exact de-identified fictional draft context supplied with the prompt. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
+Maya uses separate character and scene instructions. The morning and library chats before Activity 1 share recent messages held in page memory. Those conversations, story selections and the fictional clock stay outside the research record. Navigation pop-ups explain controls and can be dismissed. Activity 1 chat sends the participant’s messages and recent chat turns. The fictional document is saved separately as a task response when the participant submits research responses. Use the institution-issued Participant Information Sheet for the full consent and withdrawal terms.
 
 > **Status:** synthetic/demo-only. The redesigned interface and additional instrument fields still require PI review and any necessary HREC amendment before live use. See [the protocol review](PROTOCOL_REVIEW_STATUS.md).
 
@@ -27,7 +27,7 @@ python scripts/seed_synthetic_demo.py
 
 The fabricated fixtures cover a two-activity multi-prompt session, a labelled scripted session, and an incomplete/privacy-redacted session.
 
-## OpenAI chat and automated summaries
+## OpenAI chat and research data
 
 Maya’s earlier story chats and the academic assistant use OpenAI with separate instructions. The default model is `gpt-4.1-mini`. If a request fails, participants can retry. The backend verifies submitted exchanges against signed model replies and discards the verification proofs before storage and export. Archived records retain their original provider and model labels.
 
@@ -39,14 +39,7 @@ After both reflections, the fictional campus portal accepts the Activity 1 repor
 
 Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. The final conversation about advice, disclosure and reasoning uses local answer rules and neutral scripted replies. Clarification questions keep the conversation open, and reflection becomes available once those three points are covered. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. Scripted lines use `response_source=scenario_prompt` and carry no model name. `03_Decisions` links only stated answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
 
-Research summary generation is disabled by default. For private synthetic tests with OpenAI configured, enable generation before starting the server.
-
-```powershell
-$env:MASUL_ANALYSIS_ENABLED='1'
-python run.py
-```
-
-In the Researcher dashboard, select **Run evidence summaries** to process saved activities. The server sends each eligible completed synthetic activity to OpenAI separately. Findings distinguish recorded actions from what participants said in reflections or dialogue. Each substantive finding cites its supporting record IDs and the draft starts as **AI-generated — Pending Researcher Review**. If generation fails, the original record is retained and the analysis can be retried. Real participant records are ineligible for processing in this prototype.
+OpenAI research analysis and summary generation are disabled for all records. The Researcher dashboard provides local review of archived summaries and exports the collected records.
 
 ## Researcher dashboard
 
@@ -54,12 +47,12 @@ Select **Researcher** in the footer. The dashboard provides:
 
 - session/activity completion, prompt, follow-up, real/scripted AI, and review counts;
 - inspection of decisions, individual turns, task responses, exact reflections, summaries, and quality warnings;
-- audited approve, edit and reject controls for AI summaries, with links to their supporting records;
+- audited approve, edit and reject controls for archived AI summaries, with links to their supporting records;
 - audited accept, edit and reject controls for provisional research codes;
 - privacy/inclusion review for each anonymous session;
 - complete and review-approved-only Excel exports.
 
-The review-approved export includes only sessions marked `privacy_review_status=approved` and `exclusion_status=included`. For the new summary fields, it shows only researcher-approved or edited findings. Dashboard and export routes require the configured `MASUL_ADMIN_KEY`.
+The review-approved export includes only sessions marked `privacy_review_status=approved` and `exclusion_status=included`. It shows researcher-approved or edited findings in the evidence summary fields. Dashboard and export routes require the configured `MASUL_ADMIN_KEY`.
 
 ## Excel workbook
 
@@ -92,7 +85,7 @@ The workbook maps the requested protocol records as follows:
 | Every research-relevant selected option | `03_Decisions`, with selection metadata also preserved in `08_AI_Summaries` |
 | Four protocol reflections | `07_Reflections`, one exact question and answer per row |
 
-`08_AI_Summaries` has separate columns for OpenAI's observed-action findings, its self-report findings and the researcher's reviewed versions. Each exported finding includes its supporting record IDs. The complete export also retains archived summaries and existing descriptive counts and phrase-overlap metadata. Those metrics remain separate from the evidence supplied to OpenAI. The same summary columns are available in the configured Google Sheets snapshot. [Research data model](RESEARCH_DATA_MODEL.md#summary-constraints)
+`08_AI_Summaries` retains archived findings, their record IDs and the researcher's reviewed versions alongside local descriptive counts and phrase-overlap metadata. The same columns are available in the configured Google Sheets snapshot. [Research data model](RESEARCH_DATA_MODEL.md#summary-constraints)
 
 For a command-line export:
 

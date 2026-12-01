@@ -317,7 +317,7 @@ class ResearchStore:
                 connection.executescript(path.read_text(encoding='utf-8'))
                 connection.execute('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)', (version, utc_now()))
 
-    def submit(self, payload, analysis_enabled=False, *, existing_only=False):
+    def submit(self, payload, *, existing_only=False):
         session_code = payload['session_code']
         now = utc_now()
         activities = payload.get('activities', [])
@@ -340,11 +340,11 @@ class ResearchStore:
                                (new_id('RAW'), session_code, raw, total_redactions, now, digest))
             for activity in activities:
                 ai_required = requires_ai_exchange(activity['id'], payload.get('client_version'), approved=self.mode == 'approved')
-                self._insert_activity(connection, session_code, activity, now, analysis_enabled, ai_required)
+                self._insert_activity(connection, session_code, activity, now, ai_required)
             self._insert_session_quality(connection, session_code, activities, complete, total_redactions, now)
         return {'duplicate': False, 'session_code': session_code}
 
-    def _insert_activity(self, connection, session_code, activity, now, analysis_enabled, ai_required):
+    def _insert_activity(self, connection, session_code, activity, now, ai_required):
         activity_id = int(activity['id'])
         conversation_id = activity['conversation_id']
         turns = activity.get('turns', [])
@@ -426,15 +426,10 @@ class ResearchStore:
                  1 if count else 0, count, now)
             )
 
-        if simulated_count:
-            summary_status = 'not_eligible_simulated'
-        elif analysis_enabled:
-            summary_status = 'pending'
-        else:
-            summary_status = 'pending_approval'
         summary_record = {
             'summary_id': new_id('SUM'), 'session_code': session_code, 'activity_id': activity_id,
-            'generation_status': summary_status, 'ai_generated': 1, 'human_review_status': 'pending',
+            'generation_status': 'not_eligible_simulated' if simulated_count else 'pending_approval',
+            'analysis_note': 'Automated research analysis is disabled.', 'ai_generated': 0, 'human_review_status': 'pending',
             'evidence_turn_ids_json': json_text(_evidence(activity)), **activity_observation(activity, ai_required)
         }
         summary_columns = list(summary_record)
@@ -583,30 +578,7 @@ class ResearchStore:
                                 json_text({'privacy_review_status': privacy_status, 'exclusion_status': exclusion_status}), note, utc_now()))
             return {'session_code': session_code, 'privacy_review_status': privacy_status, 'exclusion_status': exclusion_status}
 
-    def pending_analysis(self, session_code=None, activity_id=None, limit=4):
-        if self.mode != 'demo':
-            return []
-        conditions = [
-            "s.generation_status <> 'not_eligible_simulated'",
-            "s.evidence_summary_json IS NULL AND s.human_review_status='pending'",
-            "a.completion_status='complete' AND a.simulated_ai_turn_count=0",
-            "n.mode='demo' AND n.synthetic=1 AND n.consent_status='consented'",
-            "n.privacy_review_status NOT IN ('rejected','changes_required')",
-            "n.exclusion_status NOT IN ('excluded','withdrawn')",
-        ]
-        params = []
-        if session_code:
-            conditions.append('s.session_code=?'); params.append(session_code)
-        if activity_id:
-            conditions.append('s.activity_id=?'); params.append(int(activity_id))
-        sql = ('SELECT s.session_code, s.activity_id FROM ai_summaries s '
-               'JOIN sessions n ON n.session_code=s.session_code '
-               'JOIN activities a ON a.session_code=s.session_code AND a.activity_id=s.activity_id WHERE '
-               + ' AND '.join(conditions) + ' ORDER BY n.created_at,s.session_code,s.activity_id LIMIT ?')
-        with self.connect() as connection:
-            return [dict(row) for row in connection.execute(sql, [*params, limit]).fetchall()]
-
-    def analysis_input(self, session_code, activity_id):
+    def _summary_review_evidence(self, session_code, activity_id):
         detail = self.session_detail(session_code)
         if not detail or self.mode != 'demo':
             return None
@@ -623,46 +595,11 @@ class ResearchStore:
         activity = next(iter(rows('activities')), None)
         if not activity or activity['completion_status'] != 'complete' or activity['simulated_ai_turn_count']:
             return None
-        text_fields = {'content', 'document_context', 'scenario_context', 'selected_option_label',
-                       'options_presented_json', 'response_text', 'question_text', 'answer_text'}
-
-        def fields(row, names):
-            return {name: redact_text(row[name], len(row[name]))[0] if name in text_fields and row[name] is not None
-                    else row[name] for name in names.split()}
-
-        task = next(iter(rows('task_responses')), None)
-        return {
-            'activity': fields(activity, 'activity_pk activity_id scenario_version completion_status'),
-            'decisions': [fields(row, 'decision_id decision_sequence decision_type scenario_context options_presented_json '
-                                     'selected_option_id selected_option_label observed_action self_reported source_turn_id')
-                          for row in rows('decisions')],
-            'turns': [fields(row, 'turn_id turn_number pair_number follow_up_to_turn_id role content document_context')
-                      for row in rows('turns')],
-            'dialogue_turns': [fields(row, 'turn_id turn_number follow_up_to_turn_id role content dialogue_stage response_source')
-                              for row in rows('dialogue_turns')],
-            'task_response': fields(task, 'response_id response_text') if task else None,
-            'reflections': [fields(row, 'reflection_id question_number question_text answer_text') for row in rows('reflections')],
-        }
-
-    def save_summary(self, session_code, activity_id, result, model_name):
-        with self.connect() as connection:
-            cursor = connection.execute(
-                """UPDATE ai_summaries SET evidence_summary_json=?,evidence_model_name=?,evidence_generated_at=?,
-                generation_status='generated',analysis_note=NULL
-                WHERE session_code=? AND activity_id=? AND evidence_summary_json IS NULL AND human_review_status='pending'
-                AND EXISTS (SELECT 1 FROM sessions n WHERE n.session_code=ai_summaries.session_code
-                    AND n.mode='demo' AND n.synthetic=1 AND n.consent_status='consented'
-                    AND n.privacy_review_status NOT IN ('rejected','changes_required')
-                    AND n.exclusion_status NOT IN ('excluded','withdrawn'))""",
-                (json_text(result), model_name, utc_now(), session_code, int(activity_id))
-            )
-            return cursor.rowcount == 1
-
-    def mark_summary(self, session_code, activity_id, status, note=None):
-        with self.connect() as connection:
-            connection.execute('UPDATE ai_summaries SET generation_status=?,analysis_note=? WHERE session_code=? AND activity_id=? '
-                               'AND evidence_summary_json IS NULL AND human_review_status=\'pending\'',
-                               (status, note, session_code, int(activity_id)))
+        return evidence_by_section({
+            'activity': activity, 'decisions': rows('decisions'), 'turns': rows('turns'),
+            'dialogue_turns': rows('dialogue_turns'), 'task_response': next(iter(rows('task_responses')), None),
+            'reflections': rows('reflections'),
+        })
 
     def review_summary(self, summary_id, status, edited_summary, note=''):
         if status not in ('approved', 'edited', 'rejected'):
@@ -675,10 +612,10 @@ class ResearchStore:
                 raise ValueError('An evidence-based summary is required before review.')
             reviewed = row['evidence_summary_json'] if status == 'approved' else None
             if status == 'edited':
-                record = self.analysis_input(row['session_code'], row['activity_id'])
-                if record is None:
+                evidence = self._summary_review_evidence(row['session_code'], row['activity_id'])
+                if evidence is None:
                     raise ValueError('This activity is unavailable for summary editing.')
-                reviewed = json_text(validate_summary(edited_summary, evidence_by_section(record)))
+                reviewed = json_text(validate_summary(edited_summary, evidence))
             now = utc_now()
             connection.execute(
                 'UPDATE ai_summaries SET human_review_status=?,reviewed_summary_json=?,reviewer_note=?,summary_reviewed_at=? WHERE summary_id=?',

@@ -1,6 +1,7 @@
 """End-to-end tests for the normalized Component 2 research system."""
 import io
 import json
+import os
 import sqlite3
 import sys
 import threading
@@ -18,7 +19,6 @@ from openpyxl import load_workbook
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import research_analysis
 import run
 from google_sheets_sync import GoogleSheetsSyncError, build_google_sheets_payload, sync_google_sheets
 from research_export import SHEETS, build_workbook
@@ -38,7 +38,7 @@ class Component2ResearchTests(unittest.TestCase):
 
     def load_fixtures(self):
         for record in self.fixtures:
-            self.store.submit(run.normalise_payload(record), analysis_enabled=False)
+            self.store.submit(run.normalise_payload(record))
 
     def test_normalized_capture_order_foreign_keys_and_incomplete_session(self):
         self.load_fixtures()
@@ -54,7 +54,7 @@ class Component2ResearchTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM data_quality WHERE issue_code='incomplete_session'").fetchone()[0], 2)
 
     def test_exact_four_reflections_per_completed_activity(self):
-        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=False)
+        self.store.submit(run.normalise_payload(self.fixtures[0]))
         detail = self.store.session_detail(self.fixtures[0]['session_code'])
         for activity_id in (1, 2):
             rows = [row for row in detail['reflections'] if row['activity_id'] == activity_id]
@@ -65,7 +65,7 @@ class Component2ResearchTests(unittest.TestCase):
         record = json.loads(json.dumps(self.fixtures[0]))
         record['activities'][1]['turns'] = []
         normalized = run.normalise_payload(record)
-        self.store.submit(normalized, analysis_enabled=False)
+        self.store.submit(normalized)
         detail = self.store.session_detail(record['session_code'])
         activity = next(row for row in detail['activities'] if row['activity_id'] == 2)
         summary = next(row for row in detail['summaries'] if row['activity_id'] == 2)
@@ -132,22 +132,18 @@ class Component2ResearchTests(unittest.TestCase):
                                  'It’s the short report about how AI can support learning without taking over your thinking.')
         self.assertEqual(model.call_count, 2)
 
-    def test_openai_json_mode_requires_a_complete_reply(self):
+    def test_openai_chat_disables_provider_conversation_storage(self):
         with patch.multiple(run, OPENAI_API_KEY='test-token', DEMO_PASSWORD='test-synthetic-invite', APPROVED=False):
             for finish in ('stop', 'length'):
-                answer = '{"evidence_turn_ids":[]}'
+                answer = 'A fictional chat reply.'
                 response = io.BytesIO(json.dumps({'model': run.OPENAI_MODEL, 'choices': [
                     {'finish_reason': finish, 'message': {'content': answer}}
                 ]}).encode())
                 with patch.object(run.urllib.request, 'urlopen', return_value=response) as upstream:
-                    messages = [{'role': 'user', 'content': 'Return JSON.'}]
-                    if finish == 'stop':
-                        self.assertEqual(run.chat_reply(messages, 40, .1, json_mode=True), (answer, run.OPENAI_MODEL))
-                    else:
-                        with self.assertRaises(ValueError):
-                            run.chat_reply(messages, 40, .1, json_mode=True)
+                    messages = [{'role': 'user', 'content': 'All good?'}]
+                    self.assertEqual(run.chat_reply(messages, 40, .1), (answer, run.OPENAI_MODEL))
                     payload = json.loads(upstream.call_args.args[0].data)
-                    self.assertEqual(payload['response_format'], {'type': 'json_object'})
+                    self.assertNotIn('response_format', payload)
                     self.assertIs(payload['store'], False)
 
     def test_model_outage_does_not_generate_or_sign_a_fallback(self):
@@ -189,9 +185,10 @@ class Component2ResearchTests(unittest.TestCase):
                 'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]
             }).encode())
 
-        with (patch.multiple(run, OPENAI_API_KEY='unit-test-token',
+        with (patch.dict(os.environ, {'MASUL_ANALYSIS_ENABLED': '1'}),
+              patch.multiple(run, OPENAI_API_KEY='unit-test-token',
                              DEMO_PASSWORD=password, APPROVED=False, ADMIN_KEY='', STORE=self.store,
-                             ANALYSIS_ENABLED=False, GOOGLE_SHEETS_ENABLED=False),
+                             GOOGLE_SHEETS_ENABLED=False),
               patch.object(run, 'save_demo_excel_snapshot'),
               patch.object(run.urllib.request, 'urlopen', side_effect=fake_openai),
               ThreadingHTTPServer(('127.0.0.1', 0), run.Handler) as server):
@@ -222,6 +219,7 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(data)['model_connection'], 'configured')
                 self.assertIs(json.loads(data)['demo_access'], False)
+                self.assertIs(json.loads(data)['analysis_enabled'], False)
                 self.assertEqual(request('POST', '/api/maya')[0], 400)
                 self.assertEqual(request('POST', '/api/ai')[0], 400)
                 self.assertEqual(request('POST', '/api/activity2/maya')[0], 400)
@@ -293,7 +291,8 @@ class Component2ResearchTests(unittest.TestCase):
                     self.assertNotIn('You are Maya', posted[-1]['messages'][0]['content'])
                     self.assertIn('For reflection questions, clarify their wording.', posted[-1]['messages'][0]['content'])
                     self.assertNotIn(record['session_code'], json.dumps(posted[-1]))
-                    self.assertEqual(answer['accepted_document_context'], 'Fictional report draft' if activity['id'] == 1 else '')
+                    self.assertEqual(answer['accepted_document_context'], '')
+                    self.assertNotIn('Fictional report draft', json.dumps(posted[-1]))
                     activity['turns'] = [
                         {'role': 'user', 'turn_id': prompt_id, 'content': answer['accepted_prompt'],
                          'model': answer['model'], 'document_context': answer['accepted_document_context']},
@@ -348,6 +347,12 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(len(tables['07_Reflections']), 9)
                 with (patch.multiple(run, GOOGLE_SHEETS_ENABLED=True, ADMIN_KEY='synthetic-admin-key'),
                       patch.object(run, 'sync_google_sheets', side_effect=GoogleSheetsSyncError('Google returned HTTP 401.')) as sync):
+                    calls = len(posted)
+                    status, data, _ = request('POST', '/api/research/analyze', data={'session_code': record['session_code']},
+                                              admin_key='synthetic-admin-key')
+                    self.assertEqual(status, 409)
+                    self.assertIn('disabled', json.loads(data)['error'])
+                    self.assertEqual(len(posted), calls)
                     self.assertEqual(request('POST', '/api/research/sheets/sync', cookie=demo_cookie, data={})[0], 403)
                     status, data, _ = request('POST', '/api/submit', cookie=demo_cookie, data=record)
                     self.assertEqual(status, 200)
@@ -438,9 +443,6 @@ class Component2ResearchTests(unittest.TestCase):
         choice = next(row for row in detail['decisions'] if row['decision_type'] == 'stated_disclosure')
         self.assertEqual((choice['selected_option_id'], choice['selected_option_label']), ('yes', 'yup'))
         self.assertTrue(all(turn['content'] for turn in detail['dialogue_turns']))
-        analysis_input = self.store.analysis_input(record['session_code'], 2)
-        self.assertEqual([turn['turn_id'] for turn in analysis_input['dialogue_turns']],
-                         [turn['turn_id'] for turn in detail['dialogue_turns']])
         question = next(turn for turn in detail['dialogue_turns'] if turn['content'] == 'is that even allowed?')
         self.assertFalse(any(row['source_turn_id'] == question['turn_id'] for row in detail['decisions']))
         self.assertEqual({row['decision_type'] for row in detail['decisions'] if row['self_reported']},
@@ -692,7 +694,7 @@ class Component2ResearchTests(unittest.TestCase):
             "It can explain a difficult concept and provide feedback on a student's own draft "
             'while the student retains responsibility.'
         )
-        self.store.submit(run.normalise_payload(record), analysis_enabled=False)
+        self.store.submit(run.normalise_payload(record))
         detail = self.store.session_detail(record['session_code'])
         summary = next(row for row in detail['summaries'] if row['activity_id'] == 1)
         self.assertEqual(summary['final_ai_use_status'], 'chatbot_used')
@@ -706,51 +708,29 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertGreater(summary['assignment_phrase_overlap_percent'], 0)
         self.assertGreaterEqual(summary['longest_shared_phrase_words'], 5)
         self.assertIn('not proof of copying', summary['assignment_overlap_summary'])
-        analysis_input = self.store.analysis_input(record['session_code'], 1)
-        self.assertNotIn('normalized_observation', analysis_input)
-        self.assertEqual(len(analysis_input['decisions']), 1)
-        self.assertEqual(len(analysis_input['turns']), 4)
-        self.assertEqual(len(analysis_input['reflections']), 4)
 
-    def test_openai_summary_preserves_evidence_and_excludes_ineligible_sessions(self):
-        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
+    def test_archived_ai_summary_can_be_reviewed_locally(self):
+        self.store.submit(run.normalise_payload(self.fixtures[0]))
         session_code = self.fixtures[0]['session_code']
-        with self.store.connect() as connection:
-            connection.execute("UPDATE ai_summaries SET prompt_summary='Archived text', model_name='archived-model', "
-                               "generation_status='generated' WHERE session_code=? AND activity_id=1", (session_code,))
         before = self.store.session_detail(session_code)
-
-        def generate_summary(messages, **kwargs):
-            payload = json.loads(messages[-1]['content'])
-            record = payload['activity_record']
-            aid = record['activity']['activity_id']
-            self.assertEqual(len(record['reflections']), 4)
-            self.assertEqual(len(record['turns']), 4 if aid == 1 else 2)
-            self.assertEqual(record['turns'][1]['follow_up_to_turn_id'], record['turns'][0]['turn_id'])
-            self.assertTrue(all(f'A{aid}' in turn['turn_id'] for turn in record['turns']))
-            self.assertTrue(record['decisions'])
-            self.assertTrue(record['task_response']['response_text'])
-            self.assertNotIn('normalized_observation', record)
-            result = {
-                'observed_actions': [{'text': 'The participant sent a question and received a reply.',
-                                      'evidence_ids': [turn['turn_id'] for turn in record['turns'][:2]]}],
-                'self_reported': [{'text': 'The participant described how they would handle the output.',
-                                   'evidence_ids': [record['reflections'][1]['reflection_id']]}],
-            }
-            return json.dumps(result), run.OPENAI_MODEL
-
-        with patch.object(run, 'chat_reply', side_effect=generate_summary) as generate:
-            outcomes = research_analysis.analyze_pending(self.store, generate, session_code)
-        self.assertIs(generate.call_args.kwargs['json_mode'], True)
-        self.assertEqual([(row['activity_id'], row['status']) for row in outcomes], [(1, 'generated'), (2, 'generated')])
+        draft = {
+            'observed_actions': [{'text': 'The participant sent a question and received a reply.',
+                                  'evidence_ids': [turn['turn_id'] for turn in before['turns'][:2]]}],
+            'self_reported': [{'text': 'The participant described their approach.',
+                               'evidence_ids': [before['reflections'][1]['reflection_id']]}],
+        }
+        with self.store.connect() as connection:
+            connection.execute(
+                "UPDATE ai_summaries SET prompt_summary='Archived text', model_name='archived-model', "
+                "generation_status='generated', ai_generated=1, evidence_summary_json=?, evidence_model_name=? "
+                "WHERE session_code=? AND activity_id=1",
+                (json.dumps(draft), run.OPENAI_MODEL, session_code),
+            )
         detail = self.store.session_detail(session_code)
-        for field in ('turns', 'decisions', 'task_responses', 'reflections'):
-            self.assertEqual(detail[field], before[field])
         summary = detail['summaries'][0]
         self.assertEqual(summary['human_review_status'], 'pending')
         self.assertEqual(summary['evidence_model_name'], run.OPENAI_MODEL)
         self.assertEqual((summary['prompt_summary'], summary['model_name']), ('Archived text', 'archived-model'))
-        draft = json.loads(summary['evidence_summary_json'])
         for bogus_id in ('FABRICATED-TURN', detail['turns'][-1]['turn_id'], detail['reflections'][0]['reflection_id']):
             invalid = {**draft, 'observed_actions': [{'text': 'Unsupported claim.', 'evidence_ids': [bogus_id]}]}
             with self.assertRaisesRegex(ValueError, 'outside its activity or evidence section'):
@@ -785,68 +765,24 @@ class Component2ResearchTests(unittest.TestCase):
             audit = connection.execute("SELECT action FROM review_audit WHERE entity_type='ai_summary' ORDER BY rowid").fetchall()
             self.assertEqual([row['action'] for row in audit], ['approved', 'edited', 'rejected'])
 
-        other = json.loads(json.dumps(self.fixtures[0]))
-        other['session_code'] = str(uuid.uuid4())
-        for activity in other['activities']:
-            activity['conversation_id'] += '_INELIGIBLE'
-            activity['decisions'] = []
-            activity['turns'] = []
-        self.store.submit(run.normalise_payload({**other, 'client_version': run.LIVE_CLIENT_VERSION}))
-        with self.store.connect() as connection:
-            connection.execute("UPDATE sessions SET mode='live', synthetic=0 WHERE session_code=?", (other['session_code'],))
-        with patch.object(run, 'chat_reply') as generate:
-            self.assertEqual(research_analysis.analyze_pending(self.store, generate, other['session_code']), [])
-            generate.assert_not_called()
+        final = self.store.session_detail(session_code)
+        for field in ('turns', 'decisions', 'task_responses', 'reflections'):
+            self.assertEqual(final[field], before[field])
 
-    def test_completed_activity_without_chat_can_report_missing_evidence(self):
-        record = json.loads(json.dumps(self.fixtures[0]))
-        record['client_version'] = run.LIVE_CLIENT_VERSION
-        record['activities'][0]['turns'] = []
-        record['activities'][1]['turns'] = []
-        self.store.submit(run.normalise_payload(record), analysis_enabled=True)
-        activity = self.store.analysis_input(record['session_code'], 1)['activity']
-        result = {
-            'observed_actions': [{'text': 'Academic AI chat was Not observed.', 'evidence_ids': [activity['activity_pk']]}],
-            'self_reported': [{'text': 'Unclear', 'evidence_ids': []}],
-        }
-        with patch.object(run, 'chat_reply', return_value=(json.dumps(result), run.OPENAI_MODEL)) as generate:
-            outcomes = research_analysis.analyze_pending(self.store, generate, record['session_code'], 1)
-        sent = json.loads(generate.call_args.args[0][-1]['content'])
-        self.assertEqual(sent['activity_record']['turns'], [])
-        self.assertEqual(outcomes[0]['status'], 'generated')
-        tables = build_google_sheets_payload(self.store.export_dataset(), 'test-sheet')['tables']
-        summaries = tables['08_AI_Summaries']
-        row = dict(zip(summaries[0], summaries[1]))
-        self.assertEqual(row['summary_review_label'], 'AI-generated — Pending Researcher Review')
-        self.assertIn('Not observed', row['observed_actions_summary'])
-        self.assertEqual(row['self_reported_summary'], 'Unclear')
-
-    def test_openai_summary_with_invalid_evidence_can_be_retried(self):
-        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
-        session_code = self.fixtures[0]['session_code']
-        sample = {
-            'observed_actions': [{'text': 'The participant sent a prompt.', 'evidence_ids': ['absent-turn']}],
-            'self_reported': [{'text': 'Unclear', 'evidence_ids': []}],
-        }
-        with patch.object(run, 'chat_reply', return_value=(json.dumps(sample), run.OPENAI_MODEL)) as generate:
-            outcomes = research_analysis.analyze_pending(self.store, generate, session_code, 1)
-        self.assertEqual(outcomes[0]['status'], 'error')
-        row = self.store.session_detail(session_code)['summaries'][0]
-        self.assertIsNone(row['evidence_summary_json'])
-        self.assertIn('Retry analysis.', row['analysis_note'])
-        self.assertEqual(len(self.store.pending_analysis(session_code, 1)), 1)
-
-    def test_openai_unavailable_keeps_raw_data_and_marks_pending(self):
-        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=True)
-        with patch.object(run, 'chat_reply', side_effect=OSError('offline')) as generate:
-            outcomes = research_analysis.analyze_pending(self.store, generate, self.fixtures[0]['session_code'], 2)
-        self.assertEqual(outcomes[0]['status'], 'pending_model_unavailable')
-        detail = self.store.session_detail(self.fixtures[0]['session_code'])
-        self.assertEqual(len([turn for turn in detail['turns'] if turn['activity_id'] == 2]), 2)
-        self.assertIsNone(next(row for row in detail['summaries'] if row['activity_id'] == 2)['evidence_summary_json'])
+    def test_new_records_keep_research_data_without_generating_summaries(self):
+        record = run.normalise_payload(self.fixtures[0])
+        self.store.submit(record)
+        detail = self.store.session_detail(record['session_code'])
+        self.assertEqual(len(detail['task_responses']), 2)
+        self.assertEqual(len(detail['reflections']), 8)
+        self.assertTrue(detail['turns'])
+        for row in detail['summaries']:
+            self.assertEqual(row['analysis_note'], 'Automated research analysis is disabled.')
+            self.assertEqual(row['ai_generated'], 0)
+            self.assertIsNone(row['evidence_summary_json'])
 
     def test_human_review_controls_approved_export(self):
-        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=False)
+        self.store.submit(run.normalise_payload(self.fixtures[0]))
         detail = self.store.session_detail(self.fixtures[0]['session_code'])
         code = detail['coding'][0]
         reviewed = self.store.review_code(code['coding_id'], 'edited', 'other', 'Synthetic review test.')
@@ -858,7 +794,7 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(len(approved['activities']), 2)
 
     def test_research_coding_is_provisional_not_a_score(self):
-        self.store.submit(run.normalise_payload(self.fixtures[0]), analysis_enabled=False)
+        self.store.submit(run.normalise_payload(self.fixtures[0]))
         coding = self.store.export_dataset()['coding']
         self.assertEqual(len(coding), 18)
         self.assertTrue(all(row['human_review_status'] == 'pending' for row in coding))

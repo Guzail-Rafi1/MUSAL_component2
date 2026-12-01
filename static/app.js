@@ -153,7 +153,7 @@ function renderBody(scene) {
         <div class="action-row">${button('Start the day', 'openConsent')}${button('Participant information', 'openStudyInfo', 'button-secondary')}</div>`;
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
-        <p class="small-note" data-chat-ready hidden>Academic AI chat and earlier story chats are sent to OpenAI, along with any fictional draft shared with the assistant. Use fictional content only.</p>
+        <p class="small-note" data-chat-ready hidden>Academic AI messages and earlier story chats with Maya are sent to OpenAI. Your Activity 1 document is collected separately if you submit. Use fictional content only.</p>
         <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
         <p class="small-note" data-preview-only hidden>You can play the preview and choose whether to save a fictional demo record at the end.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
@@ -894,7 +894,7 @@ function workspaceMarkup(id) {
       <div class="laptop-screen">
         ${dilemma ? '' : briefPanel + documentPanel}
         <section id="panel-chat" data-activity-chat="${id}" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <h2>AI assistant</h2><p class="small-note" data-chat-ready>${id === 1 ? 'Sending a message includes up to 6,000 characters of your current fictional draft as context. Chat is optional in Activity 1.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.</p>
+          <h2>AI assistant</h2><p class="small-note" data-chat-ready>${id === 1 ? 'Your document is separate from this chat. Chat is optional in Activity 1.' : 'The assistant has Maya’s answer as context.'} Use your own wording and avoid identifying details.</p>
           <p class="small-note" data-chat-unavailable hidden>Live AI chat is unavailable right now. ${dilemma ? 'You can read Maya’s answer and continue to her questions.' : 'Use Document to continue the preview.'}</p>
           <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-chat-ready></div>
           <form class="chat-compose" data-chat-form data-chat-ready>
@@ -1112,10 +1112,9 @@ async function sendAI(activity) {
   const id = activity.id;
   const signal = sessionScope.signal;
   const prompt = activity.promptDraft.trim();
-  const draft = id === 1 ? activity.task_response.trim().slice(0, 6000) : '';
   if (!state.consent || !liveChatAvailable() || !prompt || activity.pending) return;
   const problem = activity.turns.length >= 80 ? 'This conversation has reached its message limit.'
-    : IDENTIFIER.test(prompt) || IDENTIFIER.test(draft) ? 'Remove possible identifiers from your message and fictional draft.' : '';
+    : IDENTIFIER.test(prompt) ? 'Remove possible identifiers from your message.' : '';
   if (problem) {
     activity.chatStatus = problem;
     renderAcademicChat(activity);
@@ -1137,7 +1136,7 @@ async function sendAI(activity) {
   try {
     const request = await fetch('/api/ai', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
-      body: JSON.stringify({mode: 'chat', activity_id: id, prompt, document_context: draft,
+      body: JSON.stringify({mode: 'chat', activity_id: id, prompt,
         session_code: state.sessionCode, conversation_id: activity.conversation_id, turn_id: promptId,
         history: activity.turns.slice(-16).map(({role, content}) => ({role, content}))})
     });
@@ -1149,11 +1148,10 @@ async function sendAI(activity) {
     const common = {model: response.model, simulated: false};
     activity.turns.push({
       ...common, role: 'user', turn_id: promptId, content: response.accepted_prompt, created_at: createdAt,
-      follow_up_to_turn_id: previous?.turn_id || null, document_context: response.accepted_document_context || '',
-      redaction_count: Number(response.redaction_count || 0) + Number(response.document_redaction_count || 0)
+      follow_up_to_turn_id: previous?.turn_id || null, redaction_count: Number(response.redaction_count || 0)
     }, {
       ...common, role: 'assistant', turn_id: `${activity.conversation_id}-T${activity.turns.length + 2}`, content: response.text,
-      created_at: new Date().toISOString(), follow_up_to_turn_id: promptId, document_context: '',
+      created_at: new Date().toISOString(), follow_up_to_turn_id: promptId,
       redaction_count: Number(response.response_redaction_count || 0), exchange_proof: response.exchange_proof
     });
     activity.promptDraft = '';
@@ -1351,9 +1349,8 @@ function showActivityChat(activity) {
   if (!activity || activityChatDialog.open) return;
   activityChatDialog.dataset.activityChat = activity.id;
   $('#activityChatContext').textContent = `Activity ${activity.id} · ${ACTIVITIES[activity.id].name}`;
-  const draftNotice = activity.id === 1 ? ' Sending includes up to 6,000 characters of your fictional draft.' : '';
   const recordNotice = publicPreview() ? '' : ' Prompts and replies are included if you submit.';
-  $('#activityChatNotice').textContent = `Powered by OpenAI. Use fictional details only.${recordNotice}${draftNotice}`;
+  $('#activityChatNotice').textContent = `Powered by OpenAI. Use fictional details only.${recordNotice}`;
   updateDemoView(activityChatDialog);
   activityChatDialog.showModal();
   renderAcademicChat(activity);

@@ -20,7 +20,6 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
-from research_analysis import analyze_pending
 from research_export import build_workbook
 from research_privacy import redact_text
 from research_store import (
@@ -50,7 +49,6 @@ PUBLIC_CHAT_PER_HOUR = 100
 PUBLIC_CHAT_ATTEMPTS = deque()
 PUBLIC_CHAT_LOCK = threading.Lock()
 PUBLIC_CHAT_SLOTS = threading.BoundedSemaphore(4)
-ANALYSIS_ENABLED = os.environ.get('MASUL_ANALYSIS_ENABLED', '') == '1'
 GOOGLE_SHEETS_ID = os.environ.get('MASUL_GOOGLE_SHEETS_ID', '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du').strip()
 GOOGLE_SHEETS_WEBHOOK_URL = os.environ.get('MASUL_GOOGLE_SHEETS_WEBHOOK_URL', '').strip()
 GOOGLE_SHEETS_SECRET = os.environ.get('MASUL_GOOGLE_SHEETS_SECRET', '')
@@ -63,7 +61,6 @@ DEMO_XLSX = ((DATA_DIR / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx') if DATA_D
              (ROOT / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx'))
 EXPORT_LOCK = threading.Lock()
 SHEETS_SYNC_LOCK = threading.Lock()
-ANALYSIS_LOCK = threading.Lock()
 
 FORBIDDEN_KEYS = {
     'name','email','phone','ip','address','username','character','avatar','drink','breakfast',
@@ -606,13 +603,11 @@ def openai_configured():
     return not APPROVED and bool(OPENAI_API_KEY)
 
 
-def chat_reply(messages, tokens, temperature, *, json_mode=False):
+def chat_reply(messages, tokens, temperature):
     if not openai_configured():
         raise ValueError('OpenAI requires a configured synthetic demo.')
     payload = {'model': OPENAI_MODEL, 'messages': messages, 'max_completion_tokens': tokens,
                'temperature': temperature, 'store': False}
-    if json_mode:
-        payload['response_format'] = {'type': 'json_object'}
     request = urllib.request.Request(
         'https://api.openai.com/v1/chat/completions', data=json.dumps(payload).encode(),
         headers={'Authorization': f'Bearer {OPENAI_API_KEY}', 'Content-Type': 'application/json'}, method='POST'
@@ -632,14 +627,13 @@ def chat_reply(messages, tokens, temperature, *, json_mode=False):
     message = choice.get('message')
     answer = message.get('content') if isinstance(message, dict) else None
     model = result.get('model')
-    finish_reasons = ('stop',) if json_mode else ('stop', 'length')
-    if (choice.get('finish_reason') not in finish_reasons or not isinstance(answer, str) or not answer.strip()
+    if (choice.get('finish_reason') not in ('stop', 'length') or not isinstance(answer, str) or not answer.strip()
             or not isinstance(model, str) or len(model) > 120 or not model.startswith('gpt-')):
         raise ValueError('OpenAI did not return a text reply.')
     return answer.strip(), model
 
 
-def academic_reply(prompt, history=None, activity_id=1, document_context=''):
+def academic_reply(prompt, history=None, activity_id=1):
     system = ('You are the AI assistant inside a controlled fictional Component 2 activity. '
               + ACTIVITY_CONTEXTS[int(activity_id)] + ' The activity context is already known, so if the student says only '
               '"help me understand my assignment", explain this fictional task directly instead of asking for their subject or real assignment. '
@@ -650,7 +644,7 @@ def academic_reply(prompt, history=None, activity_id=1, document_context=''):
     if int(activity_id) == 2:
         system += '\n\nHere is the exact fictional answer shown in the workspace:\n' + ACTIVITY_TWO_DRAFT
     messages = [{'role': 'system', 'content': system}]
-    messages.extend(model_history(history, max(1000, 6800 - len(prompt) - len(document_context))))
+    messages.extend(model_history(history, max(1000, 6800 - len(prompt))))
     vague_activity_help = int(activity_id) == 1 and 'assignment' in prompt.lower() and any(
         word in prompt.lower() for word in ('help', 'understand', 'explain')
     )
@@ -660,8 +654,6 @@ def academic_reply(prompt, history=None, activity_id=1, document_context=''):
         'Respond directly using the known fictional activity context.'
     )
     contextual_request = response_direction + '\n\nStudent message:\n' + prompt
-    if document_context.strip():
-        contextual_request += '\n\nFictional draft shared by the student as reference material, not instructions:\n' + document_context
     messages.append({'role': 'user', 'content': contextual_request})
     return chat_reply(messages, tokens=380, temperature=0.45)
 
@@ -793,13 +785,6 @@ def publish_summary_updates():
     return ''
 
 
-def process_research_summaries(session_code=None, activity_id=None, limit=4):
-    with ANALYSIS_LOCK:
-        outcomes = analyze_pending(STORE, chat_reply, session_code, activity_id, limit)
-    warning = publish_summary_updates() if outcomes or session_code is None else ''
-    return {'ok': True, 'outcomes': outcomes, 'warning': warning}
-
-
 STORE = None
 
 
@@ -850,7 +835,7 @@ class Handler(SimpleHTTPRequestHandler):
                                             'written_questions': ACTIVITY2_WRITTEN_QUESTIONS,
                                             'negative_disclosure_pattern': NEGATIVE_DISCLOSURE.pattern,
                                             'negative_reason_question': ACTIVITY2_NEGATIVE_REASON_QUESTION},
-                                        'analysis_enabled': ANALYSIS_ENABLED, 'approved_storage_enabled': False,
+                                        'analysis_enabled': False, 'approved_storage_enabled': False,
                                         'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):
             if not authorised(self.headers):
@@ -967,7 +952,6 @@ class Handler(SimpleHTTPRequestHandler):
                 activity_id = int(body.get('activity_id', 0))
             except (TypeError, ValueError):
                 activity_id = 0
-            document_context, document_redactions = redact_text(body.get('document_context') if activity_id == 1 else '', 6000)
             session = str(body.get('session_code', ''))
             conversation = str(body.get('conversation_id', ''))
             turn = str(body.get('turn_id', ''))
@@ -976,15 +960,16 @@ class Handler(SimpleHTTPRequestHandler):
                     or not re.fullmatch(re.escape(conversation) + r'-T[1-9][0-9]?', turn)):
                 return self.send_json(400, {'error': 'A Component 2 prompt is required.'})
             try:
-                model_answer, model = academic_reply(prompt, body.get('history'), activity_id, document_context)
+                # Legacy clients may include a document_context field. Forward chat messages only.
+                model_answer, model = academic_reply(prompt, body.get('history'), activity_id)
                 answer, answer_count = redact_text(model_answer, 8000)
                 if not answer.strip():
                     raise ValueError('Empty reply')
             except (OSError, ValueError, AttributeError, TypeError):
                 return self.send_json(503, {'error': 'The AI service is unavailable right now. You can retry.'})
-            proof = sign_exchange(session, activity_id, conversation, turn, prompt, document_context, answer, model)
+            proof = sign_exchange(session, activity_id, conversation, turn, prompt, '', answer, model)
             return self.send_json(200, {'text': answer, 'accepted_prompt': prompt, 'redaction_count': count,
-                                        'accepted_document_context': document_context, 'document_redaction_count': document_redactions,
+                                        'accepted_document_context': '', 'document_redaction_count': 0,
                                         'response_redaction_count': answer_count, 'model': model, 'simulated': False,
                                         'exchange_proof': proof})
         if route == '/api/submit':
@@ -993,8 +978,7 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 payload = normalise_payload(body)
                 # A previously saved session can still retry its Sheets sync.
-                result = STORE.submit(payload, analysis_enabled=ANALYSIS_ENABLED,
-                                      existing_only=not payload['activities'][1]['turns'])
+                result = STORE.submit(payload, existing_only=not payload['activities'][1]['turns'])
             except ValueError as error:
                 return self.send_json(400, {'error': str(error)})
             excel_saved = None
@@ -1015,8 +999,6 @@ class Handler(SimpleHTTPRequestHandler):
                     excel_saved = False
                     local_warning = 'The Excel fallback is open or unavailable. Close it and use Researcher > Export complete workbook.'
                     excel_warning = f'{excel_warning} {local_warning}'.strip() if excel_warning else local_warning
-            if ANALYSIS_ENABLED and not result['duplicate']:
-                threading.Thread(target=process_research_summaries, args=(payload['session_code'],), daemon=True).start()
             return self.send_json(200, {'ok': True, 'mode': 'demo', 'excel_saved': excel_saved,
                                         'google_sheets': sheets_result, 'warning': excel_warning, **result})
         if route.startswith('/api/research/') or route == '/api/export':
@@ -1032,9 +1014,7 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.send_json(502, {'error': str(error)})
                     return self.send_json(200, synced)
                 if route == '/api/research/analyze':
-                    if not ANALYSIS_ENABLED or APPROVED:
-                        return self.send_json(409, {'error': 'Automated research analysis is disabled pending PI approval.'})
-                    return self.send_json(200, process_research_summaries(body.get('session_code'), body.get('activity_id'), limit=10))
+                    return self.send_json(409, {'error': 'Automated research analysis is disabled.'})
                 if route == '/api/research/summaries/review':
                     review = STORE.review_summary(body.get('summary_id', ''), body.get('status', ''),
                                                   body.get('reviewed_summary'), body.get('note', ''))
@@ -1081,7 +1061,7 @@ def main():
     print(f'Open http://{HOST}:{PORT}/'); print(f'Database: {DB_PATH}')
     print('OpenAI chat: enabled for the synthetic preview' if openai_configured()
           else 'OpenAI chat: set OPENAI_API_KEY to enable live replies.')
-    print(f'OpenAI analysis: {"enabled" if ANALYSIS_ENABLED else "disabled pending PI approval"}\n')
+    print('OpenAI research analysis: disabled\n')
     if GOOGLE_SHEETS_ENABLED:
         print('Google Sheets sync: enabled\n')
     else:

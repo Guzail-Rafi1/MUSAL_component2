@@ -29,4 +29,6 @@ The v12 private synthetic demo requires a student message and a verified academi
 
 The v13 demo runs Maya’s final Activity 2 conversation through local answer rules and serves neutral scripted replies. Academic AI exchanges retain their existing OpenAI connection. Exported scenario turns preserve the participant’s exact de-identified text and mark Maya’s scripted lines as `scenario_prompt`.
 
+The current privacy configuration disables OpenAI analysis of collected records and automatic document sharing from Activity 1. The submitted fictional document is collected separately. Maya’s morning and library chats use page memory and stay outside the research record.
+
 The requested automatic “marks” feature was not implemented because it directly conflicts with Protocol v1.0. The interface instead provides a neutral completion/privacy checklist that does not judge report quality or create a score.

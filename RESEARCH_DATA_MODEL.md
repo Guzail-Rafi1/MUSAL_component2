@@ -10,7 +10,7 @@ The migration in `migrations/001_component2_research.sql` creates normalized SQL
 | `raw_submissions` | immutable de-identified intake payload/hash | `session_code` |
 | `activities` | one Activity 1 or Activity 2 record | `session_code`, `activity_id`, `conversation_id` |
 | `decisions` | one research-relevant academic choice | `decision_id`, `session_code`, `activity_id` |
-| `ai_turns` | one student or AI message, including the exact fictional document context supplied with a prompt | `turn_id`, `conversation_id`, `turn_number` |
+| `ai_turns` | one student or AI message, with document context retained for historical turns only | `turn_id`, `conversation_id`, `turn_number` |
 | `task_responses` | one fictional response per activity | `session_code`, `activity_id` |
 | `reflections` | one exact protocol question/answer | `session_code`, `activity_id`, `question_number` |
 | `ai_summaries` | descriptive AI-use observations, archived summaries, and the evidence-based draft and reviewed findings for one activity | `session_code`, `activity_id` |
@@ -56,8 +56,6 @@ The intake flags incomplete sessions, missing prompts/replies/task responses/ref
 
 ## Summary constraints
 
-When `MASUL_ANALYSIS_ENABLED=1`, `research_analysis.py` uses the server-side OpenAI connection to analyse each eligible completed synthetic activity separately. The evidence includes the scenario version, saved academic chat turns and follow-up links, saved scenario dialogue, research decisions, the fictional task response and the four reflections. The server screens free text again before processing. Real participant, withdrawn, excluded, incomplete, simulated and privacy-rejected records are ineligible. Generation is off by default.
+OpenAI research analysis and summary generation are disabled. Local event counts, descriptive overlap measures and rule-based coding remain available to researchers. New rows retain the existing summary schema and mark `ai_generated=0`.
 
-OpenAI returns separate observed-action and self-report findings, using “Not observed” or “Unclear” where appropriate. The server validates the JSON and checks that every substantive finding cites permitted record IDs from that activity and section. Researchers verify whether the cited records support the findings. Existing phrase-overlap measures and coding suggestions are outside the model input. A failed request leaves the activity available for retry.
-
-Migration `005_evidence_summaries.sql` stores the original model draft and its provenance alongside a separate reviewed version. New drafts are **AI-generated — Pending Researcher Review**. Researchers can approve, edit or reject a draft with a note. Each change creates an audit record and preserves the original draft, archived summaries and source records. `08_AI_Summaries` exports the findings and supporting IDs for Excel and the configured Google Sheets snapshot.
+Migration `005_evidence_summaries.sql` stores historical model drafts and their provenance alongside separate reviewed versions. Researchers can approve, edit or reject an archived draft with a note. The application checks cited record IDs locally, creates an audit record and preserves the original findings. `08_AI_Summaries` exports the archived findings and supporting IDs for Excel and the configured Google Sheets snapshot.

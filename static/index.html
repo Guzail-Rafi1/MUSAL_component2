@@ -83,10 +83,10 @@
   <h2 id="studyInfoTitle">Participant information</h2>
   <p>Component 2 studies how students use AI in two fictional, non-assessed activities. Read the study team’s Participant Information Sheet for the full consent and withdrawal details.</p>
   <div id="studyRules"></div>
-  <p data-preview-hidden>If you choose to submit, the study records a random session code, the two scenarios, your academic starting choices, any de-identified academic AI prompts and replies, fictional draft context sent with a prompt, fictional responses, reflections and privacy confirmations. Story choices, conversations before the activities and audio controls stay outside that record.</p>
+  <p data-preview-hidden>If you choose to submit, the study records a random session code, the two scenarios, your academic starting choices, de-identified academic AI prompts and replies, fictional responses including your Activity 1 document, reflections and privacy confirmations. Story choices, conversations before the activities and audio controls stay outside that record.</p>
   <p data-activity2-record-notice hidden>The synthetic demo also records the de-identified Activity 2 library conversation and any deliberate switch to the AI chat tab. These records are linked to your random session code.</p>
   <p data-preview-only hidden>Saving a fictional demo record is voluntary and requires a demo code at the end.</p>
-  <p data-chat-ready hidden>Academic AI chat and earlier story chats are sent to OpenAI, along with any fictional draft shared with the assistant. The final Activity 2 conversation uses scripted replies. Use fictional content only.</p>
+  <p data-chat-ready hidden>Academic AI messages and earlier story chats with Maya are sent to OpenAI. Maya’s earlier conversations are kept in page memory. The final Activity 2 conversation uses scripted replies. Use fictional content only.</p>
   <p>This prototype is for synthetic testing unless the research team has approved the interface, processing and storage.</p>
   <form method="dialog"><button class="button-main">Done</button></form>
 </dialog>
@@ -96,8 +96,8 @@
 </dialog>
 <dialog id="researcherDialog" class="researcher-panel research-console">
   <button class="close-dialog" id="closeResearcher" aria-label="Close">×</button>
-  <header class="research-head"><div><p class="eyebrow">RESEARCHER WORKSPACE · COMPONENT 2</p><h2>Interactions, not identities.</h2><p>Synthetic/demo-only until PI approval. Automated summaries and codes are provisional review aids, never grades or misconduct findings.</p></div><label for="adminKey">Admin key<input id="adminKey" type="password" placeholder="Enter researcher key" autocomplete="off"></label></header>
-  <nav class="research-actions" aria-label="Researcher actions"><button id="refreshResearch" class="button-secondary">Refresh</button><button id="syncResearchSheet" class="button-secondary">Retry Google Sheets sync</button><button id="analyzeResearch" class="button-secondary">Run evidence summaries</button><button id="exportAllBtn" class="button-main">Export complete workbook</button><button id="exportApprovedBtn" class="button-secondary">Export review-approved only</button></nav>
+  <header class="research-head"><div><p class="eyebrow">RESEARCHER WORKSPACE · COMPONENT 2</p><h2>Interactions, not identities.</h2><p>Synthetic/demo-only until PI approval. OpenAI research analysis is disabled. Archived summaries and provisional codes are available for review.</p></div><label for="adminKey">Admin key<input id="adminKey" type="password" placeholder="Enter researcher key" autocomplete="off"></label></header>
+  <nav class="research-actions" aria-label="Researcher actions"><button id="refreshResearch" class="button-secondary">Refresh</button><button id="syncResearchSheet" class="button-secondary">Retry Google Sheets sync</button><button id="exportAllBtn" class="button-main">Export complete workbook</button><button id="exportApprovedBtn" class="button-secondary">Export review-approved only</button></nav>
   <p id="researchMessage" class="tiny" role="status"></p>
   <section><h3>Overview</h3><div id="researchMetrics" class="research-metrics"><p>Open through the Python server to load records.</p></div></section>
   <div class="research-layout"><section><h3>Anonymous sessions</h3><div id="researchSessions" class="research-session-list"></div></section><section><h3>Session inspection and review</h3><div id="researchDetail" class="research-detail"><p class="subtle">Choose an anonymous session to inspect both activities.</p></div></section></div>

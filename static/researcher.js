@@ -90,7 +90,7 @@
       <div class="research-card"><h4>Evidence-based AI summaries</h4>${summaries.map(summaryCard).join('')}</div>
       <h4>Activities</h4>${table(data.activities,[['activity_pk','Record ID'],['activity_id','Activity'],['scenario_version','Scenario'],['prompt_count','Prompts'],['real_ai_turn_count','Real AI'],['simulated_ai_turn_count','Scripted'],['completion_status','Status']], 'activity_pk')}
       <h4>Academic decisions and tool access</h4>${table(data.decisions,[['decision_id','Decision ID'],['activity_id','Activity'],['decision_sequence','Sequence'],['scenario_context','Context'],['observed_action','Action recorded'],['selected_option_label','Option or stated response'],['options_presented_json','Options presented'],['source_turn_id','Dialogue evidence']], 'decision_id')}
-      <h4>Academic AI chat</h4>${table(data.turns,[['turn_id','Turn ID'],['activity_id','Activity'],['turn_number','Turn'],['role','Role'],['content','Exact de-identified text'],['document_context','Document context supplied'],['simulated','Scripted']], 'turn_id')}
+      <h4>Academic AI chat</h4>${table(data.turns,[['turn_id','Turn ID'],['activity_id','Activity'],['turn_number','Turn'],['role','Role'],['content','Exact de-identified text'],['document_context','Archived document context'],['simulated','Scripted']], 'turn_id')}
       ${(data.dialogue_turns || []).length ? `<h4>Activity 2 scenario dialogue</h4>${table(data.dialogue_turns,[['turn_id','Turn ID'],['dialogue_stage','Stage'],['role','Role'],['content','Exact de-identified text'],['response_source','Source']], 'turn_id')}` : ''}
       <h4>Task responses</h4>${table(data.task_responses,[['response_id','Response ID'],['activity_id','Activity'],['response_text','Response'],['editing_decision','Editing'],['verification_decision','Verification']], 'response_id')}
       <h4>Reflections</h4>${table(data.reflections,[['reflection_id','Reflection ID'],['activity_id','Activity'],['question_number','No.'],['question_text','Exact question'],['answer_text','Answer']], 'reflection_id')}
@@ -120,7 +120,7 @@
       item.assignment_comparison_summary].filter(Boolean);
     const archive = archivedText.length ? `<details><summary>Archived AI summary</summary><p>${escape(archivedText.join(' '))}</p></details>` : '';
     if (!original) return `<section class="summary-review"><h5>Activity ${escape(item.activity_id)}</h5>
-      <p>${escape(item.analysis_note || item.generation_status.replaceAll('_', ' '))}</p>${archive}</section>`;
+      <p>Automated research analysis is disabled.</p>${archive}</section>`;
     const edits = reviewed || original;
     return `<section class="summary-review"><h5>Activity ${escape(item.activity_id)}</h5>
       <p class="research-status${item.human_review_status === 'pending' ? ' warning' : ''}">${summaryLabels[item.human_review_status]}</p>
@@ -213,18 +213,6 @@
     try {
       const result = await api('/api/research/sheets/sync', {method:'POST', body:'{}'});
       status(`Google Sheets confirmed ${result.row_count} rows across ${result.sheet_count} tabs.`);
-    } catch (error) { status(error.message); }
-    finally { button.disabled = false; }
-  });
-  document.querySelector('#analyzeResearch').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    status('Generating evidence-based summaries…');
-    try {
-      const result = await api('/api/research/analyze', {method:'POST', body:'{}'});
-      if (selectedSessionCode) await refreshDetail(selectedSessionCode);
-      const generated = result.outcomes.filter((outcome) => outcome.status === 'generated').length;
-      status(result.warning || `${generated} summaries generated. ${result.outcomes.length - generated} awaiting retry.`);
     } catch (error) { status(error.message); }
     finally { button.disabled = false; }
   });

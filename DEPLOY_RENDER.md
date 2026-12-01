@@ -37,7 +37,6 @@ Never commit either value to GitHub.
 | `PORT` | Supplied automatically by Render |
 | `MASUL_DATA_DIR` | `/var/data`, the persistent disk |
 | `MASUL_APPROVED` | `0`; keeps the public deployment explicitly synthetic/demo-only |
-| `MASUL_ANALYSIS_ENABLED` | `0`; automated research summaries remain off pending approval |
 | `MASUL_GOOGLE_SHEETS_ENABLED` | `1` |
 | `MASUL_GOOGLE_SHEETS_ID` | `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du` |
 | `MASUL_GOOGLE_SHEETS_WEBHOOK_URL` | The configured Apps Script `/exec` deployment |
@@ -63,7 +62,7 @@ The regular HTTPS site link opens the public story preview with rate-limited liv
 
 Try a fictional message to Maya and a fictional prompt in each activity. Use `MASUL_ADMIN_KEY` separately to open the Researcher dashboard.
 
-The demo uses `gpt-4.1-mini` for the academic assistant and Maya’s earlier story chats. OpenAI receives those fictional messages and any Activity 1 draft context shared with the assistant. The final Activity 2 dialogue runs locally with scripted replies. Use this configuration for synthetic testing only. The API key belongs in Render’s server environment. Keep it out of Git, browser code and shared messages. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
+The demo uses `gpt-4.1-mini` for the academic assistant and Maya’s earlier story chats. Activity 1 sends chat messages and uses a separate task-response field for the submitted document. The final Activity 2 dialogue runs locally with scripted replies. OpenAI research analysis is disabled, including when a legacy `MASUL_ANALYSIS_ENABLED` value is present in Render. Use this configuration for synthetic testing only. The API key belongs in Render’s server environment. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
 
 For OpenAI, `/api/status` reports `model_connection: configured` after the server loads the settings. An actual chat reply confirms access. If the chat returns an error, the Render logs report the upstream HTTP status without the key or message. HTTP `401` usually indicates an invalid key. HTTP `429` can indicate depleted quota or a request limit.
 
