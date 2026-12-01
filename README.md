@@ -96,7 +96,7 @@ python run.py --export --approved-only
 
 ## Google Sheets deployment sync
 
-The deployed app syncs two research tabs into the existing spreadsheet `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du`. **Student Activity Records** contains assignments and four reflections per activity. **AI Conversations & Actions** contains academic chat, choices, tool switches, writing checkpoints and submission events. [Existing Sheet migration and backup steps](deployment/README.md)
+The deployed app syncs two research tabs into the existing spreadsheet `1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g`. **Student Activity Records** contains assignments and four reflections per activity. **AI Conversations & Actions** contains academic chat, choices, tool switches, writing checkpoints and submission events. [Existing Sheet migration and backup steps](deployment/README.md)
 
 1. Open the target Google Sheet and choose **Extensions > Apps Script**.
 2. Paste the complete contents of `deployment/MASUL_Google_Sheets_Webhook.gs` into the Apps Script editor.
@@ -106,7 +106,7 @@ The deployed app syncs two research tabs into the existing spreadsheet `1WfTkbz-
 
 ```powershell
 $env:MASUL_GOOGLE_SHEETS_ENABLED='1'
-$env:MASUL_GOOGLE_SHEETS_ID='1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
+$env:MASUL_GOOGLE_SHEETS_ID='1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g'
 $env:MASUL_GOOGLE_SHEETS_WEBHOOK_URL='https://script.google.com/macros/s/YOUR_DEPLOYMENT/exec'
 $env:MASUL_GOOGLE_SHEETS_SECRET='the-same-24-plus-character-secret'
 python run.py

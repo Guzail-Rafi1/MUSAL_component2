@@ -38,7 +38,7 @@ Never commit either value to GitHub.
 | `MASUL_DATA_DIR` | `/var/data`, the persistent disk |
 | `MASUL_APPROVED` | `0`; keeps the public deployment explicitly synthetic/demo-only |
 | `MASUL_GOOGLE_SHEETS_ENABLED` | `1` |
-| `MASUL_GOOGLE_SHEETS_ID` | `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du` |
+| `MASUL_GOOGLE_SHEETS_ID` | `1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g` |
 | `MASUL_GOOGLE_SHEETS_WEBHOOK_URL` | The configured Apps Script `/exec` deployment |
 
 ## Values you must enter in Render

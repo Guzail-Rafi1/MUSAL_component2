@@ -1,6 +1,6 @@
 # Update the existing MASUL Google Sheet
 
-The active destination is spreadsheet `1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du`. The two-tab webhook uses the same spreadsheet ID and shared secret.
+The active destination is spreadsheet `1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g`. The two-tab webhook uses the same spreadsheet ID and shared secret.
 
 1. Open **Extensions → Apps Script** in the linked Sheet. Replace the webhook code with `MASUL_Google_Sheets_Webhook.gs` and save it.
 2. Run **prepareMasulBackup** from the script editor as the owner. Authorize Drive access if Google prompts you. Verify the backup URL in the execution log. The copy goes into the original spreadsheet's Drive folder, which must be approved for MASUL data. An authenticated sync also creates the backup if it has yet to be created.

@@ -24,9 +24,9 @@ services:
       - key: MASUL_GOOGLE_SHEETS_ENABLED
         value: "1"
       - key: MASUL_GOOGLE_SHEETS_ID
-        value: 1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du
+        value: 1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g
       - key: MASUL_GOOGLE_SHEETS_WEBHOOK_URL
-        value: https://script.google.com/macros/s/AKfycbwDp41N7zQKg7Qphl8GfwJWl1RAkaJoeHsBs5gy238Fzoew0gqLhPv4etU_0SLaZ0OCug/exec
+        value: https://script.google.com/macros/s/AKfycbwj5RGH6cLnKt3X4nV0aU7PSQo6VB85OAX6D2AfWb2P50xCyyXFz_g1Lk015QFNM2-QnA/exec
       - key: MASUL_GOOGLE_SHEETS_SECRET
         sync: false
     disk:

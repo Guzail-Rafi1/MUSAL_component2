@@ -1,6 +1,6 @@
 /** MASUL Component 2 receiver for the existing linked spreadsheet. */
 
-const MASUL_SPREADSHEET_ID = '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du';
+const MASUL_SPREADSHEET_ID = '1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g';
 const MASUL_SCHEMA = 'masul-component2-google-sheets-v2';
 const MASUL_SHEETS = ['Student Activity Records', 'AI Conversations & Actions'];
 const MASUL_LEGACY_SHEETS = [

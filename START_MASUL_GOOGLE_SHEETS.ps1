@@ -6,7 +6,7 @@ Write-Host 'Using the configured Apps Script web app deployment.'
 Write-Host 'The shared secret is held only in this process and is not saved to a file.'
 Write-Host ''
 
-$masulWebhookUrl = 'https://script.google.com/macros/s/AKfycbwDp41N7zQKg7Qphl8GfwJWl1RAkaJoeHsBs5gy238Fzoew0gqLhPv4etU_0SLaZ0OCug/exec'
+$masulWebhookUrl = 'https://script.google.com/macros/s/AKfycbwj5RGH6cLnKt3X4nV0aU7PSQo6VB85OAX6D2AfWb2P50xCyyXFz_g1Lk015QFNM2-QnA/exec'
 $masulWebhookUri = $null
 if (-not [Uri]::TryCreate($masulWebhookUrl, [UriKind]::Absolute, [ref]$masulWebhookUri) -or
     $masulWebhookUri.Scheme -ne 'https' -or
@@ -28,7 +28,7 @@ if ($masulPlainSecret.Length -lt 24) {
 }
 
 $env:MASUL_GOOGLE_SHEETS_ENABLED = '1'
-$env:MASUL_GOOGLE_SHEETS_ID = '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
+$env:MASUL_GOOGLE_SHEETS_ID = '1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g'
 $env:MASUL_GOOGLE_SHEETS_WEBHOOK_URL = $masulWebhookUrl
 $env:MASUL_GOOGLE_SHEETS_SECRET = $masulPlainSecret
 

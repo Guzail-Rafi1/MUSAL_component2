@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const root = join(__dirname, '..');
 const source = readFileSync(join(root, 'deployment', 'MASUL_Google_Sheets_Webhook.gs'), 'utf8');
-const id = '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du';
+const id = '1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g';
 const secret = 'synthetic-webhook-test-secret';
 const activityTab = 'Student Activity Records';
 const actionTab = 'AI Conversations & Actions';

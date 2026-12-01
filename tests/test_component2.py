@@ -634,7 +634,7 @@ class Component2ResearchTests(unittest.TestCase):
         self.load_fixtures()
         payload = build_google_sheets_payload(
             self.store.export_dataset(),
-            '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
+            '1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g'
         )
         self.assertEqual(payload['schema'], 'masul-component2-google-sheets-v2')
         self.assertEqual(list(payload['tables']), list(STUDY_SHEETS))
@@ -701,14 +701,14 @@ class Component2ResearchTests(unittest.TestCase):
                 return False
 
             def read(self, *_args):
-                return b'{"ok":true,"schema":"masul-component2-google-sheets-v2","spreadsheet_id":"1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du","backup_id":"separate-backup-id","sheet_count":2,"row_count":42}'
+                return b'{"ok":true,"schema":"masul-component2-google-sheets-v2","spreadsheet_id":"1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g","backup_id":"separate-backup-id","sheet_count":2,"row_count":42}'
 
         with patch('google_sheets_sync.urllib.request.urlopen', return_value=FakeResponse()) as request:
             result = sync_google_sheets(
                 self.store.export_dataset(),
                 'https://script.google.com/macros/s/TEST_DEPLOYMENT/exec',
                 'synthetic-test-secret-1234567890',
-                '1WfTkbz-3W6qvc_mY_BPFhAMYZ557e7Du'
+                '1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g'
             )
         self.assertTrue(result['ok'])
         self.assertEqual(result['sheet_count'], 2)
