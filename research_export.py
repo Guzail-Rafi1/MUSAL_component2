@@ -13,6 +13,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from research_analysis import SUMMARY_LABELS
 from research_store import CODING_VERSION
+from study_sheet_export import build_study_tables
 
 
 SHEETS = [
@@ -148,6 +149,7 @@ DEFINITIONS = {
     'model_name': ('Model or scripted-source label for an AI turn/summary.', 'OpenAI model, archived model label, or Scripted offline demo', 'blank means unavailable/not generated'),
     'redaction_count': ('Number of identifier-like matches replaced.', 'non-negative integer', '0 means no automated match, not guaranteed anonymity'),
     'created_at': ('UTC creation timestamp.', 'ISO-8601 timestamp', 'blank is invalid'),
+    'occurred_at': ('UTC time of the recorded research event.', 'ISO-8601 timestamp', 'blank if unavailable in older records'),
     'submitted_at': ('UTC activity/response/reflection submission timestamp.', 'ISO-8601 timestamp', 'blank is invalid'),
     'explicit_action_id': ('ID of the selected AI-output handling option.', 'activity-specific option ID', 'blank means no captured action'),
     'explicit_action_label': ('Displayed output-handling option.', 'activity-specific option label', 'blank means no captured action'),
@@ -223,13 +225,28 @@ def _style_data_sheet(ws, table_index):
         sample = list(column)[:80]
         length = max([len(str(cell.value or '')) for cell in sample] + [10])
         header = str(ws.cell(1, index).value or '').lower()
-        cap = 65 if any(key in header for key in ('text', 'content', 'summary', 'note', 'answer', 'prompt', 'response', 'description', 'options')) else 28
+        cap = 65 if any(key in header for key in ('text', 'content', 'summary', 'note', 'answer', 'prompt', 'response',
+                                                  'description', 'options', 'snapshot', 'reflection')) else 28
         ws.column_dimensions[get_column_letter(index)].width = min(max(length + 2, 12), cap)
     if ws.max_row > 1 and ws.max_column > 0:
         ref = f'A1:{get_column_letter(ws.max_column)}{ws.max_row}'
         table = Table(displayName=f'MasulTable{table_index}', ref=ref)
         table.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True, showFirstColumn=False, showLastColumn=False)
         ws.add_table(table)
+
+
+def build_study_workbook(dataset):
+    """Export the same activity and event tables used by Google Sheets."""
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for index, (name, rows) in enumerate(build_study_tables(dataset).items(), 1):
+        worksheet = workbook.create_sheet(name)
+        for row in rows:
+            worksheet.append([value if isinstance(value, (int, float)) else safe_excel(value) for value in row])
+        _style_data_sheet(worksheet, index)
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
 
 
 def build_workbook(dataset, approved_only=False):
@@ -240,7 +257,7 @@ def build_workbook(dataset, approved_only=False):
     specifications = [
         ('01_Sessions', 'sessions', ['session_code','consent_status','completion_status','mode','synthetic','protocol_version','client_version','activity_count','privacy_review_status','exclusion_status','created_at','completed_at']),
         ('02_Activities', 'activities', ['activity_pk','session_code','activity_id','scenario_version','ai_tool','conversation_id','completion_status','prompt_count','real_ai_turn_count','simulated_ai_turn_count','privacy_selfcheck','submitted_at']),
-        ('03_Decisions', 'decisions', ['decision_id','session_code','activity_id','decision_sequence','decision_type','scenario_context','options_presented_json','selected_option_id','selected_option_label','observed_action','self_reported','source_turn_id']),
+        ('03_Decisions', 'decisions', ['decision_id','session_code','activity_id','decision_sequence','decision_type','scenario_context','options_presented_json','selected_option_id','selected_option_label','observed_action','self_reported','source_turn_id','occurred_at']),
         ('04_AI_Turns', 'turns', ['turn_id','session_code','activity_id','conversation_id','turn_number','pair_number','follow_up_to_turn_id','role','content','document_context','model_name','simulated','redaction_applied','redaction_count','created_at','conversation_kind','dialogue_stage','response_source']),
         ('06_Task_Responses', 'task_responses', ['response_id','session_code','activity_id','scenario_version','response_text','explicit_action_id','explicit_action_label','editing_decision','verification_decision','disclosure_decision','redaction_applied','redaction_count','submitted_at']),
         ('07_Reflections', 'reflections', ['reflection_id','session_code','activity_id','question_number','question_text','answer_text','redaction_applied','redaction_count','submitted_at']),
@@ -266,6 +283,7 @@ def build_workbook(dataset, approved_only=False):
         if key == 'turns':
             records = [{**row, 'conversation_kind': 'academic_ai'} for row in records]
             records.extend({**row, 'conversation_kind': 'scenario_dialogue',
+                            'created_at': row.get('occurred_at'),
                             'redaction_applied': int(bool(row['redaction_count']))}
                            for row in dataset.get('dialogue_turns', []))
             records.sort(key=lambda row: (row['session_code'], row['activity_id'], row['conversation_kind'], row['turn_number']))

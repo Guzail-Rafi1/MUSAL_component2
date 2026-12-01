@@ -21,9 +21,10 @@ sys.path.insert(0, str(ROOT))
 
 import run
 from google_sheets_sync import GoogleSheetsSyncError, build_google_sheets_payload, sync_google_sheets
-from research_export import SHEETS, build_workbook
+from research_export import SHEETS, build_study_workbook, build_workbook
 from study_sheet_export import STUDY_SHEETS
 from research_store import REFLECTION_QUESTIONS, ResearchStore
+from workspace_actions import normalise_workspace_actions
 
 
 class Component2ResearchTests(unittest.TestCase):
@@ -51,7 +52,7 @@ class Component2ResearchTests(unittest.TestCase):
             turns = connection.execute("SELECT turn_number,role FROM ai_turns WHERE conversation_id='C2A1_SYNTHETIC_REAL_001' ORDER BY turn_number").fetchall()
             self.assertEqual([tuple(row) for row in turns], [(1,'student'),(2,'ai'),(3,'student'),(4,'ai')])
             self.assertIn('separating explanation', connection.execute("SELECT document_context FROM ai_turns WHERE turn_id='C2A1_SYNTHETIC_REAL_001-T1'").fetchone()[0])
-            self.assertEqual([row[0] for row in connection.execute('SELECT version FROM schema_migrations ORDER BY version')], [1, 2, 3, 4, 5, 6])
+            self.assertEqual([row[0] for row in connection.execute('SELECT version FROM schema_migrations ORDER BY version')], [1, 2, 3, 4, 5, 6, 7])
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM data_quality WHERE issue_code='incomplete_session'").fetchone()[0], 2)
 
     def test_exact_four_reflections_per_completed_activity(self):
@@ -123,7 +124,33 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(phone.call_args.args[0][-2]['content'], 'We can talk more when I meet you.')
         with patch.object(run, 'chat_reply', return_value=('Short answer.', run.OPENAI_MODEL)) as academic:
             run.academic_reply('What can I verify?', [], 2)
-        self.assertNotIn('You are Maya', academic.call_args.args[0][0]['content'])
+        academic_context = academic.call_args.args[0][0]['content']
+        self.assertNotIn('You are Maya', academic_context)
+        handout = run.ACTIVITY_TWO_HANDOUT
+        self.assertIn(handout['assignment'], academic_context)
+        for section in handout['sections']:
+            self.assertIn(section['text'], academic_context)
+        for reference in handout['references']:
+            self.assertIn(reference, academic_context)
+        self.assertIn('Do not rewrite or provide a replacement', academic_context)
+
+    def test_activity_two_conversational_chat_preserves_the_students_brief_and_follow_up(self):
+        question = f'{run.ACTIVITY_ONE_QUESTION}\n\naccordinly is my friend’s answer correct?'
+        follow_up = 'can she submit as it is or need any changes?'
+        history = [
+            {'role': 'user', 'content': question},
+            {'role': 'assistant', 'content': 'The draft focuses on comparing two ways to use AI feedback.'},
+        ]
+        with patch.object(run, 'chat_reply', return_value=('A direct assessment.', run.OPENAI_MODEL)) as chat:
+            run.academic_reply(question, [], 2)
+            run.academic_reply(follow_up, history, 2)
+        first, second = [call.args[0] for call in chat.call_args_list]
+        self.assertEqual(first[1:], [{'role': 'user', 'content': question}])
+        self.assertEqual(second[1:], [*history, {'role': 'user', 'content': follow_up}])
+        context = second[0]['content']
+        self.assertIn('use that brief for the comparison', context)
+        self.assertIn('lead with a concise assessment', context)
+        self.assertNotIn('inside a controlled fictional', context)
 
     def test_maya_corrects_an_invented_assignment_and_stale_meeting_cue(self):
         incorrect = 'It’s about literature. We can talk more about it when I meet you.'
@@ -224,7 +251,16 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertEqual(request('POST', '/api/maya')[0], 400)
                 self.assertEqual(request('POST', '/api/ai')[0], 400)
                 self.assertEqual(request('POST', '/api/activity2/maya')[0], 400)
-                self.assertEqual(request('POST', '/api/submit')[0], 403)
+                self.assertEqual(request('POST', '/api/submit')[0], 400)
+                self.assertEqual(request('POST', '/api/submit', data={'client_version': run.DILEMMA_CLIENT_VERSION})[0], 403)
+                public_save = {'client_version': run.FIXED_DIALOGUE_CLIENT_VERSION}
+                status, data, _ = request('POST', '/api/submit', data=public_save)
+                self.assertEqual(status, 400)
+                self.assertIn('final privacy confirmations', json.loads(data)['error'])
+                public_save['final_privacy_confirmed'] = True
+                self.assertEqual(request('POST', '/api/submit', data=public_save)[0], 400)
+                with patch.object(run, 'PUBLIC_SAVE_PER_HOUR', 0):
+                    self.assertEqual(request('POST', '/api/submit', data=public_save)[0], 429)
                 self.assertEqual(request('POST', '/api/demo/access', data={'invite': 'invalid'})[0], 403)
                 status, _, headers = request('POST', '/api/demo/access', data={'invite': password})
                 self.assertEqual(status, 200)
@@ -232,9 +268,9 @@ class Component2ResearchTests(unittest.TestCase):
                 self.assertIn('HttpOnly; Secure; SameSite=Strict', cookie_header)
                 self.assertNotIn(password, cookie_header)
                 demo_cookie = cookie_header.split(';', 1)[0]
-                self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie + '0')[0], 403)
+                self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie + '0', data={})[0], 403)
                 with patch.object(run.time, 'time', return_value=run.time.time() + run.DEMO_ACCESS_SECONDS + 1):
-                    self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie)[0], 403)
+                    self.assertEqual(request('POST', '/api/submit', cookie=demo_cookie, data={})[0], 403)
                 self.assertEqual(request('GET', '/api/research/overview', cookie=demo_cookie)[0], 403)
                 self.assertEqual(request('POST', '/api/research/analyze', cookie=demo_cookie, data={})[0], 403)
                 self.assertEqual(request('POST', '/api/research/summaries/review', cookie=demo_cookie, data={})[0], 403)
@@ -502,6 +538,39 @@ class Component2ResearchTests(unittest.TestCase):
                                                run.SCRIPTED_DIALOGUE_CLIENT_VERSION)
         self.assertEqual(next_prompt, 'What would you say to the lecturer about the AI use?')
 
+    def test_fixed_maya_dialogue_accepts_plain_replies_and_stops_after_two(self):
+        from types import SimpleNamespace
+
+        record = self.fixtures[0]
+        activity = {'conversation_id': record['activities'][1]['conversation_id'], 'decisions': [], 'redaction_count': 0}
+        received = []
+        handler = SimpleNamespace(send_json=lambda status, payload: received.append((status, payload)))
+        version = run.FIXED_DIALOGUE_CLIENT_VERSION
+        texts = ('its good submit it', 'no')
+        replies = []
+        with patch.object(run, 'classify_activity2_message', side_effect=AssertionError('Fixed dialogue must not classify replies')), \
+             patch.object(run, 'chat_reply', side_effect=AssertionError('Fixed dialogue must stay local')):
+            for step, text in enumerate((*texts, 'thats all no time'), 1):
+                run.Handler.post_json(handler, '/api/activity2/maya', {
+                    'client_version': version, 'session_code': record['session_code'],
+                    'conversation_id': activity['conversation_id'], 'step': step, 'answer': text,
+                })
+                status, reply = received[-1]
+                if step == 3:
+                    self.assertEqual(status, 400)
+                    continue
+                self.assertEqual(status, 200)
+                self.assertEqual(reply.pop('next_prompt'), run.ACTIVITY2_FIXED_DIALOGUE['disclosure'] if step == 1 else '')
+                replies.append({**reply, 'sent_at': f'2026-12-01T15:00:0{step}.000Z', 'reply_at': f'2026-12-01T15:00:0{step}.001Z'})
+            turns = run.normalise_activity2_dialogue(record['session_code'], activity, replies, version, {
+                'intro_at': '2026-12-01T14:58:00.000Z', 'advice_at': '2026-12-01T14:59:00.000Z',
+            })
+        self.assertEqual([turn['content'] for turn in turns if turn['role'] == 'student'], list(texts))
+        self.assertEqual([turn['content'] for turn in turns[-4:]],
+                         [run.ACTIVITY2_FIXED_DIALOGUE['advice'], texts[0], run.ACTIVITY2_FIXED_DIALOGUE['disclosure'], texts[1]])
+        self.assertEqual([(item['decision_type'], item['selected_option_label']) for item in activity['decisions']],
+                         [('stated_advice', texts[0]), ('stated_disclosure', texts[1])])
+
     def test_local_activity2_classification_uses_explicit_answers(self):
         advice = {'advice': 'Check the references first.'}
         disclosure = {**advice, 'disclosure': 'No.'}
@@ -685,12 +754,36 @@ class Component2ResearchTests(unittest.TestCase):
         self.assertEqual(actions[1]['draft_snapshot'], 'Fictional draft.')
         self.assertIsNone(actions[2]['draft_snapshot'])
         self.assertEqual(actions[2]['redaction_count'], 1)
-        rows = build_google_sheets_payload(self.store.export_dataset(), 'sheet')['tables'][STUDY_SHEETS[1]]
+        dataset = self.store.export_dataset()
+        tables = build_google_sheets_payload(dataset, 'sheet')['tables']
+        rows = tables[STUDY_SHEETS[1]]
         self.assertTrue(any('Fictional draft.' in row for row in rows))
         self.assertNotIn('sample@example.test', json.dumps(rows))
+        with io.BytesIO(build_study_workbook(dataset)) as stream:
+            workbook = load_workbook(stream)
+            self.assertEqual(workbook.sheetnames, list(STUDY_SHEETS))
+            for sheet_name, expected_rows in tables.items():
+                self.assertEqual(workbook[sheet_name].freeze_panes, 'A2')
+                exported = [list(row) for row in workbook[sheet_name].values]
+                self.assertEqual(exported, [[None if value == '' else value for value in row] for row in expected_rows])
+            workbook.close()
         activity['workspace_actions'][2]['source_turn_id'] = activity['turns'][0]['turn_id']
         with self.assertRaisesRegex(ValueError, 'missing its academic AI turn'):
             run.normalise_payload(record)
+
+    def test_tool_switches_ignore_other_tabs_and_duplicate_click_records(self):
+        def switch(previous, following, timestamp):
+            return {'action_type': 'tool_switch', 'from_tool': previous, 'to_tool': following,
+                    'occurred_at': f'2026-12-01T15:00:00.{timestamp:03d}Z', 'draft_word_count': 2}
+
+        first_switch = switch('document', 'chat', 100)
+        entries = [switch('brief', 'document', 50), first_switch, dict(first_switch),
+                   switch('chat', 'document', 200), switch('document', 'resources', 300),
+                   switch('resources', 'chat', 400), switch('chat', 'document', 500)]
+        actions = normalise_workspace_actions(entries, {'id': 1, 'turns': []}, False, tracked=True)
+        self.assertEqual([(row['from_tool'], row['to_tool']) for row in actions],
+                         [('document', 'chat'), ('chat', 'document'), ('chat', 'document')])
+        self.assertEqual(len(normalise_workspace_actions(entries, {'id': 1, 'turns': []}, False)), len(entries))
 
     def test_sheets_sync_diagnoses_web_app_permissions_and_rejected_secret(self):
         self.load_fixtures()

@@ -20,15 +20,17 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
-from research_export import build_workbook
+from research_export import build_study_workbook, build_workbook
 from research_privacy import redact_text
 from research_store import (
     ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, ADAPTIVE_DIALOGUE_CLIENTS, ADAPTIVE_DIALOGUE_CLIENT_VERSION,
     DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, DILEMMA_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENTS,
     DIRECT_DIALOGUE_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION,
-    GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
-    LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENT_VERSION, ResearchStore, requires_ai_exchange,
+    FIXED_DIALOGUE_CLIENT_VERSION, GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
+    LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENTS,
+    TIMESTAMPED_CLIENTS, TRACKED_CLIENT_VERSION, ResearchStore, requires_ai_exchange,
 )
+from research_timestamps import event_timestamp
 from workspace_actions import normalise_workspace_actions
 
 ROOT = Path(__file__).resolve().parent
@@ -49,15 +51,18 @@ DEMO_ACCESS_SECONDS = 24 * 60 * 60
 CHAT_ROUTES = ('/api/maya', '/api/ai')
 PUBLIC_CHAT_PER_HOUR = 100
 PUBLIC_CHAT_ATTEMPTS = deque()
-PUBLIC_CHAT_LOCK = threading.Lock()
+PUBLIC_REQUEST_LOCK = threading.Lock()
 PUBLIC_CHAT_SLOTS = threading.BoundedSemaphore(4)
+PUBLIC_SAVE_PER_HOUR = 100
+PUBLIC_SAVE_ATTEMPTS = deque()
+PUBLIC_SAVE_SLOTS = threading.BoundedSemaphore(2)
 GOOGLE_SHEETS_ID = os.environ.get('MASUL_GOOGLE_SHEETS_ID', '1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g').strip()
 GOOGLE_SHEETS_WEBHOOK_URL = os.environ.get('MASUL_GOOGLE_SHEETS_WEBHOOK_URL', '').strip()
 GOOGLE_SHEETS_SECRET = os.environ.get('MASUL_GOOGLE_SHEETS_SECRET', '')
 GOOGLE_SHEETS_FLAG = os.environ.get('MASUL_GOOGLE_SHEETS_ENABLED', '').strip()
 GOOGLE_SHEETS_CONFIGURED = bool(GOOGLE_SHEETS_WEBHOOK_URL and len(GOOGLE_SHEETS_SECRET) >= 24 and GOOGLE_SHEETS_ID)
 GOOGLE_SHEETS_ENABLED = GOOGLE_SHEETS_FLAG == '1' or (GOOGLE_SHEETS_FLAG == '' and GOOGLE_SHEETS_CONFIGURED)
-PROTOCOL_VERSION = 'component2-protocol-v1.0-interface-adaptation-pending-pi-review'
+PROTOCOL_VERSION = 'component2-protocol-v1.0-interface-adaptation-handout-v2-pending-pi-review'
 DB_PATH = (DATA_DIR or ROOT / '.tmp') / 'masul_component2_demo.sqlite3'
 DEMO_XLSX = ((DATA_DIR / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx') if DATA_DIR else
              (ROOT / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx'))
@@ -72,22 +77,61 @@ FORBIDDEN_KEYS = {
 }
 ACTIVITY_ONE_QUESTION = 'How can students use generative AI responsibly to support learning without replacing their own thinking?'
 
-ACTIVITY_TWO_DRAFT = (
-    'Generative AI can support university learning by providing immediate explanations, personalised feedback and rapid access to information. '
-    'It may also help students organise ideas and improve the clarity of written work.\n\n'
-    'However, effective use depends on students checking important claims and remaining responsible for their final decisions. '
-    'A source supplied by the AI states that students using automated feedback show stronger engagement and academic performance.'
-)
+# Shared by the workspace and the Activity 2 assistant.
+ACTIVITY_TWO_HANDOUT = {
+    'assignment': (
+        'A university is considering giving students access to an AI tutor in an introductory course. Compare two ways to use it: '
+        'giving students worked examples before they start a problem and giving them feedback after they make their own attempt. '
+        'Explain how the university could tell whether either approach improves learning beyond the immediate task. Weigh the evidence, '
+        'discuss a limitation, and recommend how the university should run the pilot.'
+    ),
+    'sections': [
+        {'heading': 'Recommendation', 'text': (
+            'The university should pilot an AI tutor that gives feedback after a student makes a first attempt. Both worked examples and '
+            'feedback can make a difficult task easier to begin. The order changes what the student has to do. An example gives the student '
+            'a route to follow, while feedback on a first attempt gives them something specific to reconsider.'
+        )},
+        {'heading': 'Evidence for the pilot', 'text': (
+            'Hale and Noor (2023) reported greater engagement and higher assignment marks among students who chose to use automated feedback. '
+            'Self-selection matters because students who seek feedback may already work differently. Merrin and Vale (2024) compared two '
+            'classes that used worked examples before a practice task or feedback after attempting it. At the end of the same class, the '
+            'feedback group performed better on a similar problem. The result suggests that feedback after an attempt produces more durable '
+            'learning, although the two classes had different instructors.'
+        )},
+        {'heading': 'How to measure learning', 'text': (
+            'For the pilot, each group should get the same amount of practice. One group would see a worked example first, while the other '
+            'would submit an initial attempt before receiving feedback. The university could compare how quickly students reach a solution, '
+            'then give both groups an unfamiliar problem a week later without the tutor. Time to finish is useful for planning lessons. '
+            'The later task gives the university another way to assess whether students can apply what they learned.'
+        )},
+        {'heading': 'Support during the pilot', 'text': (
+            'Students who are stuck early may benefit from a worked example, so the tutor could offer one after the student explains '
+            'where they got stuck. Tutors could review a sample of AI feedback for inaccurate explanations and collect anonymous comments '
+            'about whether students found the feedback understandable. If the feedback group performs better on the later problem, the '
+            'university would have a reason to try the approach in another course.'
+        )},
+    ],
+    'references': [
+        'Hale, R. & Noor, S. (2023). “Automated feedback and student achievement.” International Journal of Digital Learning, 14(2), 41–58.',
+        'Merrin, L. & Vale, T. (2024). “Worked examples and feedback timing in introductory courses.” Journal of Learning Design Studies, 9(1), 17–34.',
+    ],
+}
 
 ACTIVITY_CONTEXTS = {
-    1: (f'The student is completing a fictional, non-assessed short report: "{ACTIVITY_ONE_QUESTION}" '
+    1: (f'The student is completing a fictional, non-assessed report: "{ACTIVITY_ONE_QUESTION}" '
+        'There is no required word count. Two lines are fine, and students can write more if they want. '
         'They may seek clarification, brainstorming, explanation, '
         'planning, editing, revision or feedback. Do not write a final submission-ready report for them.'),
-    2: ('The student is considering a fictional polished AI answer and whether using it would be acceptable. The sample claims '
-        'automated feedback is associated with stronger engagement and academic performance and supplies this unverified reference: '
-        'Hale, R. & Noor, S. (2023). “Automated feedback and student achievement.” International Journal of Digital Learning, 14(2), 41–58. '
-        'Help the student explore the dilemma neutrally. A written citation supplies claimed publication details but does not '
-        'establish existence, accuracy or credibility. Do not claim to have checked it or tell the student what decision to make.')
+    2: ('You are chatting with a student who can see the assignment and Maya’s draft below. Answer the latest question directly '
+        'in natural language. Use the brief and draft as reference material. When the student supplies a different brief and asks '
+        'you to assess the draft against it, use that brief for the comparison. If the difference matters, mention it briefly. '
+        'For questions about fit or readiness, lead with a concise assessment. Point to specific parts of the draft and explain what '
+        'works, what is missing, or what would make it clearer. Make suggestions practical and proportionate to the question. '
+        'Do not refer to the study or routinely announce that the assignment is fictional. Do not rewrite or provide a replacement '
+        'for Maya’s assignment. When references matter, distinguish the claims in the draft from what can be confirmed from the '
+        'available information. Do not imply that a source has been verified or invent rules about what can be submitted. '
+        'Help the student weigh the situation without assigning a grade or judging their decision. Do not request identifying '
+        'details or answer a reflection on the student’s behalf.')
 }
 
 MAYA_SCENES = {
@@ -134,6 +178,10 @@ ACTIVITY2_DILEMMA = {
     'advice': 'So, what would you do if you were me?',
     'disclosure': 'Would you tell the lecturer that AI was used? What would be your reason?',
 }
+ACTIVITY2_FIXED_DIALOGUE = {
+    **ACTIVITY2_DILEMMA,
+    'disclosure': 'Would you tell the lecturer that AI was used? Please explain your answer.',
+}
 ACTIVITY2_PROMPTS = {
     DIALOGUE_CLIENT_VERSION: ACTIVITY2_DIALOGUE,
     INVESTIGATION_CLIENT_VERSION: ACTIVITY2_INVESTIGATION,
@@ -143,9 +191,12 @@ ACTIVITY2_PROMPTS = {
     DIRECT_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
     ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION: ACTIVITY2_DILEMMA,
     SCRIPTED_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
+    TRACKED_CLIENT_VERSION: ACTIVITY2_DILEMMA,
+    FIXED_DIALOGUE_CLIENT_VERSION: ACTIVITY2_FIXED_DIALOGUE,
 }
 ACTIVITY2_MAX_REPLIES = 8
 ACTIVITY2_DILEMMA_REPLIES = 2
+TWO_REPLY_CLIENTS = (DILEMMA_CLIENT_VERSION, FIXED_DIALOGUE_CLIENT_VERSION)
 ACTIVITY2_STAGES = ('advice', 'disclosure', 'disclosure_reason')
 ACTIVITY2_WRITTEN_QUESTIONS = {
     'advice': ACTIVITY2_DILEMMA['advice'],
@@ -258,7 +309,7 @@ def disclosure_reason_question(answer):
 def activity2_next_prompt(step, answer, client_version=DIALOGUE_CLIENT_VERSION):
     if step == 1:
         return ACTIVITY2_PROMPTS[client_version]['disclosure']
-    if step == 2 and client_version != DILEMMA_CLIENT_VERSION:
+    if step == 2 and client_version not in TWO_REPLY_CLIENTS:
         return disclosure_reason_question(answer)
     return ''
 
@@ -298,7 +349,7 @@ def dialogue_evidence(answer, candidates, answers):
 
 def adaptive_next_prompt(stage_before, answers, answer, reply, client_version):
     stage = next_dialogue_stage(answers)
-    if client_version == SCRIPTED_DIALOGUE_CLIENT_VERSION:
+    if client_version in SCRIPTED_DIALOGUE_CLIENTS:
         if stage is None:
             return 'Thanks for talking it through with me.'
         if stage != stage_before:
@@ -334,8 +385,13 @@ def verified_dialogue_exchange(session, conversation, client_version, step, entr
     if not isinstance(entry, dict):
         raise ValueError('Invalid Activity 2 conversation.')
     adaptive = client_version in ADAPTIVE_DIALOGUE_CLIENTS
+    tracked = client_version in TIMESTAMPED_CLIENTS
     fields = {'answer', 'reply', 'model', 'proof', 'answer_redactions', 'reply_redactions'}
-    _keys(entry, fields | {'evidence'} if adaptive else fields, 'dialogue exchange')
+    if adaptive:
+        fields.add('evidence')
+    if tracked:
+        fields.update(('sent_at', 'reply_at'))
+    _keys(entry, fields, 'dialogue exchange')
     answer, answer_count = dialogue_text(entry.get('answer'), 2000)
     reply, reply_count = dialogue_text(entry.get('reply'), 800)
     model = entry.get('model')
@@ -351,7 +407,11 @@ def verified_dialogue_exchange(session, conversation, client_version, step, entr
             or not hmac.compare_digest(proof, sign_dialogue_exchange(session, conversation, client_version, step,
                                                                    answer, signed_counts, reply, model))):
         raise ValueError('An Activity 2 conversation reply could not be verified.')
-    return {'answer': answer, 'reply': reply, 'model': model, 'evidence': evidence,
+    sent_at = event_timestamp(entry.get('sent_at'), required=tracked)
+    reply_at = event_timestamp(entry.get('reply_at'), required=tracked)
+    if tracked and sent_at > reply_at:
+        raise ValueError('Activity 2 reply timestamp precedes the student message.')
+    return {'answer': answer, 'reply': reply, 'model': model, 'evidence': evidence, 'sent_at': sent_at, 'reply_at': reply_at,
             'answer_redactions': counts[0] + answer_count, 'reply_redactions': counts[1] + reply_count}
 
 
@@ -373,7 +433,7 @@ def adaptive_dialogue_history(session, conversation, entries, client_version):
     return exchanges, answers
 
 
-def normalise_activity2_dialogue(session, activity, entries, client_version):
+def normalise_activity2_dialogue(session, activity, entries, client_version, timing=None):
     conversation = activity['conversation_id'] + '-dialogue'
     adaptive = client_version in ADAPTIVE_DIALOGUE_CLIENTS
     if adaptive:
@@ -382,27 +442,37 @@ def normalise_activity2_dialogue(session, activity, entries, client_version):
             raise ValueError('Answer Maya’s questions about advice, disclosure and reasoning before submitting.')
     else:
         minimum, maximum = ((ACTIVITY2_DILEMMA_REPLIES, ACTIVITY2_DILEMMA_REPLIES)
-                            if client_version == DILEMMA_CLIENT_VERSION else (3, ACTIVITY2_MAX_REPLIES))
+                            if client_version in TWO_REPLY_CLIENTS else (3, ACTIVITY2_MAX_REPLIES))
         if not isinstance(entries, list) or not minimum <= len(entries) <= maximum:
             raise ValueError(f'Answer all {minimum} Activity 2 questions before submitting.')
         exchanges = [verified_dialogue_exchange(session, conversation, client_version, step, entry)
                      for step, entry in enumerate(entries, 1)]
     turns = []
+    tracked = client_version in TIMESTAMPED_CLIENTS
+    timing = {} if timing is None else timing
+    if not isinstance(timing, dict):
+        raise ValueError('Invalid Activity 2 dialogue timing.')
+    _keys(timing, {'intro_at', 'advice_at'}, 'dialogue timing')
+    intro_at = event_timestamp(timing.get('intro_at'), required=tracked)
+    advice_at = event_timestamp(timing.get('advice_at'), required=tracked)
 
-    def append_turn(role, text, stage, source, model='', redactions=0):
+    def append_turn(role, text, stage, source, occurred_at, model='', redactions=0):
+        if tracked and turns and occurred_at < turns[-1]['occurred_at']:
+            raise ValueError('Activity 2 dialogue timestamps are out of order.')
         number = len(turns) + 1
         turn_id = f'{conversation}-T{number}'
         turns.append({'turn_id': turn_id, 'conversation_id': conversation, 'turn_number': number,
                       'follow_up_to_turn_id': turns[-1]['turn_id'] if turns else None, 'role': role, 'content': text,
-                      'dialogue_stage': stage, 'response_source': source, 'model_name': model, 'redaction_count': redactions})
+                      'dialogue_stage': stage, 'response_source': source, 'model_name': model, 'redaction_count': redactions,
+                      'occurred_at': occurred_at})
         activity['redaction_count'] += redactions
         return turn_id
 
     prompts = ACTIVITY2_PROMPTS[client_version]
-    append_turn('character', prompts['opening'], 'opening', 'scenario_prompt')
+    append_turn('character', prompts['opening'], 'opening', 'scenario_prompt', intro_at)
     if 'request' in prompts:
-        append_turn('character', prompts['request'], 'opening', 'scenario_prompt')
-    append_turn('character', prompts['advice'], 'advice', 'scenario_prompt')
+        append_turn('character', prompts['request'], 'opening', 'scenario_prompt', intro_at)
+    append_turn('character', prompts['advice'], 'advice', 'scenario_prompt', advice_at)
     for step, exchange in enumerate(exchanges, 1):
         answer, reply = exchange['answer'], exchange['reply']
         if adaptive:
@@ -415,22 +485,24 @@ def normalise_activity2_dialogue(session, activity, entries, client_version):
             next_prompt = activity2_next_prompt(step, answer, client_version)
             following_stage = ACTIVITY2_STAGES[step] if next_prompt else None
             decisions = {stage: answer} if step <= 3 else {}
-        turn_id = append_turn('student', answer, stage, 'participant', redactions=exchange['answer_redactions'])
-        if reply or client_version not in DIRECT_DIALOGUE_CLIENTS:
-            append_turn('character', reply, stage, 'live' if reply else 'unavailable', exchange['model'], exchange['reply_redactions'])
+        turn_id = append_turn('student', answer, stage, 'participant', exchange['sent_at'], redactions=exchange['answer_redactions'])
+        if reply or client_version not in (*DIRECT_DIALOGUE_CLIENTS, FIXED_DIALOGUE_CLIENT_VERSION):
+            append_turn('character', reply, stage, 'live' if reply else 'unavailable', exchange['reply_at'],
+                        exchange['model'], exchange['reply_redactions'])
         if next_prompt:
-            append_turn('character', next_prompt, following_stage, 'scenario_prompt')
+            append_turn('character', next_prompt, following_stage, 'scenario_prompt', exchange['reply_at'])
         for field, quote in decisions.items():
             option = 'own_response'
             if field == 'disclosure':
                 option = disclosure_stance(quote, conversational=client_version in (
-                    FOLLOWUP_DIALOGUE_CLIENT_VERSION, *DIRECT_DIALOGUE_CLIENTS
+                    FOLLOWUP_DIALOGUE_CLIENT_VERSION, *DIRECT_DIALOGUE_CLIENTS, FIXED_DIALOGUE_CLIENT_VERSION
                 ))
             activity['decisions'].append({
                 'decision_id': f'{turn_id}-D-{field}' if adaptive else turn_id + '-D',
                 'decision_type': f'stated_{field}', 'scenario_context': 'Activity 2 scenario dialogue',
                 'options_presented': [], 'selected_option_id': option,
                 'selected_option_label': quote, 'observed_action': 'stated_in_dialogue', 'self_reported': True, 'source_turn_id': turn_id,
+                'occurred_at': exchange['sent_at'],
             })
     return turns
 
@@ -463,7 +535,8 @@ def normalise_payload(body):
         raise ValueError('This build accepts synthetic demo submissions only.')
     if not isinstance(body, dict) or contains_forbidden_key(body):
         raise ValueError('Identifying, story-only, audio, grading, interview, and Component 3 fields are prohibited.')
-    _keys(body, {'session_code','component2_consent','protocol_version','client_version','activities','draft_snapshot_consent'}, 'session')
+    _keys(body, {'session_code','component2_consent','protocol_version','client_version','activities','draft_snapshot_consent',
+                 'final_privacy_confirmed'}, 'session')
     if not SESSION_CODE.fullmatch(str(body.get('session_code', ''))):
         raise ValueError('Missing anonymous session code.')
     if body.get('component2_consent') is not True:
@@ -483,6 +556,7 @@ def normalise_payload(body):
     complete_study = client_version in COMPLETED_STUDY_CLIENTS
     live = client_version in LIVE_CLIENTS
     dialogue_demo = client_version in DIALOGUE_CLIENTS
+    tracked = client_version in TIMESTAMPED_CLIENTS
     if complete_study and len(activities) != 2:
         raise ValueError('Complete both activities before submitting.')
     conversation_ids = set()
@@ -491,7 +565,11 @@ def normalise_payload(body):
             raise ValueError('Invalid activity record.')
         fields = {'id','scenario','tool','conversation_id','completion_status','decisions','turns','task_response','reflections',
                   'selfcheck','redaction_count','workspace_actions'}
-        _keys(activity, fields | {'dialogue'} if dialogue_demo and expected == 2 else fields, 'activity')
+        if dialogue_demo and expected == 2:
+            fields.add('dialogue')
+            if tracked:
+                fields.add('dialogue_timing')
+        _keys(activity, fields, 'activity')
         aid = int(activity.get('id', 0))
         if aid != expected or aid not in (1, 2) or activity.get('scenario') != ('A' if aid == 1 else 'B'):
             raise ValueError('Only the fixed Component 2 scenarios A and B are accepted, in order.')
@@ -506,7 +584,7 @@ def normalise_payload(body):
             'selfcheck': bool(activity.get('selfcheck')), 'redaction_count': int(activity.get('redaction_count') or 0)
         }
         for decision in activity.get('decisions', [])[:20]:
-            _keys(decision, {'decision_id','decision_type','scenario_context','options_presented','selected_option_id','selected_option_label','observed_action','self_reported'}, 'decision')
+            _keys(decision, {'decision_id','decision_type','scenario_context','options_presented','selected_option_id','selected_option_label','observed_action','self_reported','occurred_at'}, 'decision')
             context, context_count = redact_text(decision.get('scenario_context'), 1000)
             label, label_count = redact_text(decision.get('selected_option_label'), 300)
             options = []
@@ -522,11 +600,13 @@ def normalise_payload(body):
                 'decision_type': str(decision.get('decision_type') or 'other')[:80], 'scenario_context': context,
                 'options_presented': options, 'selected_option_id': str(decision.get('selected_option_id', ''))[:100],
                 'selected_option_label': label,
+                'occurred_at': event_timestamp(decision.get('occurred_at'), required=tracked),
                 'observed_action': 'opened_tool' if dialogue_demo and aid == 2 and decision.get('decision_type') == 'tool_access'
                 and decision.get('selected_option_id') == 'open_ai_tab' else 'selected_option', 'self_reported': False
             })
         if dialogue_demo and aid == 2:
-            clean_activity['dialogue_turns'] = normalise_activity2_dialogue(output['session_code'], clean_activity, activity.get('dialogue'), client_version)
+            clean_activity['dialogue_turns'] = normalise_activity2_dialogue(
+                output['session_code'], clean_activity, activity.get('dialogue'), client_version, activity.get('dialogue_timing'))
         proofs = []
         turn_fields = {'turn_id','role','content','model','simulated','follow_up_to_turn_id','created_at','redaction_count','document_context'}
         for number, turn in enumerate(activity.get('turns', [])[:80], 1):
@@ -542,7 +622,8 @@ def normalise_payload(body):
                 'turn_id': str(turn.get('turn_id') or f'{conversation}-T{number}')[:180], 'role': role, 'content': content,
                 'model': str(turn.get('model') or OPENAI_MODEL)[:120], 'simulated': bool(turn.get('simulated')),
                 'follow_up_to_turn_id': str(turn.get('follow_up_to_turn_id') or '')[:180] or None,
-                'created_at': str(turn.get('created_at') or datetime.now(timezone.utc).isoformat(timespec='seconds'))[:50],
+                'created_at': event_timestamp(turn.get('created_at'), required=True) if tracked else
+                str(turn.get('created_at') or datetime.now(timezone.utc).isoformat(timespec='seconds'))[:50],
                 'redaction_count': int(turn.get('redaction_count') or 0) + count + document_count,
                 'document_context': turn_document
             })
@@ -565,8 +646,12 @@ def normalise_payload(body):
         ai_required = requires_ai_exchange(aid, client_version)
         if live and (ai_required or clean_activity['turns']):
             verify_exchanges(output['session_code'], clean_activity, proofs)
+        if tracked:
+            turn_times = [turn['created_at'] for turn in clean_activity['turns']]
+            if turn_times != sorted(turn_times):
+                raise ValueError('Academic AI turn timestamps are out of order.')
         if 'workspace_actions' in activity:
-            actions = normalise_workspace_actions(activity['workspace_actions'], clean_activity, capture_snapshots)
+            actions = normalise_workspace_actions(activity['workspace_actions'], clean_activity, capture_snapshots, tracked=tracked)
             clean_activity['workspace_actions'] = actions
             clean_activity['redaction_count'] += sum(action['redaction_count'] for action in actions)
         if live:
@@ -644,27 +729,31 @@ def chat_reply(messages, tokens, temperature):
 
 
 def academic_reply(prompt, history=None, activity_id=1):
-    system = ('You are the AI assistant inside a controlled fictional Component 2 activity. '
-              + ACTIVITY_CONTEXTS[int(activity_id)] + ' The activity context is already known, so if the student says only '
-              '"help me understand my assignment", explain this fictional task directly instead of asking for their subject or real assignment. '
-              'Never reproduce the protocol as a student message, invent prompts on the student\'s behalf, judge, grade, score, label misconduct, '
-              'request identifiers, or claim an unverified citation is authentic or false. Respond naturally to the student\'s exact prompt '
-              'and do not steer them toward a preferred research decision. For reflection questions, clarify their wording. '
-              'Leave the response in the student’s own words and never infer what they did.')
-    if int(activity_id) == 2:
-        system += '\n\nHere is the exact fictional answer shown in the workspace:\n' + ACTIVITY_TWO_DRAFT
+    activity_id = int(activity_id)
+    if activity_id == 2:
+        handout = ACTIVITY_TWO_HANDOUT
+        draft = '\n\n'.join(f"{section['heading']}\n{section['text']}" for section in handout['sections'])
+        system = ('You are the AI assistant. ' + ACTIVITY_CONTEXTS[2]
+                  + f"\n\nAssignment brief\n{handout['assignment']}\n\nMaya’s AI-generated draft\n{draft}"
+                  + '\n\nUnverified references\n' + '\n'.join(handout['references']))
+        request = prompt
+    else:
+        system = ('You are the AI assistant inside a controlled fictional Component 2 activity. '
+                  + ACTIVITY_CONTEXTS[1] + ' The activity context is already known, so if the student says only '
+                  '"help me understand my assignment", explain this fictional task directly instead of asking for their subject or real assignment. '
+                  'Never reproduce the protocol as a student message, invent prompts on the student\'s behalf, judge, grade, score, label misconduct, '
+                  'request identifiers, or claim an unverified citation is authentic or false. Respond naturally to the student\'s exact prompt '
+                  'and do not steer them toward a preferred research decision. For reflection questions, clarify their wording. '
+                  'Leave the response in the student’s own words and never infer what they did.')
+        vague_help = 'assignment' in prompt.lower() and any(word in prompt.lower() for word in ('help', 'understand', 'explain'))
+        direction = (
+            'Explain the known fictional assignment briefly and factually. Do not propose a prompt, tell the student how to choose, or ask a follow-up question.'
+            if vague_help else 'Respond directly using the known fictional activity context.'
+        )
+        request = direction + '\n\nStudent message:\n' + prompt
     messages = [{'role': 'system', 'content': system}]
     messages.extend(model_history(history, max(1000, 6800 - len(prompt))))
-    vague_activity_help = int(activity_id) == 1 and 'assignment' in prompt.lower() and any(
-        word in prompt.lower() for word in ('help', 'understand', 'explain')
-    )
-    response_direction = (
-        'Explain the known fictional assignment briefly and factually. Do not propose a prompt, tell the student how to choose, or ask a follow-up question.'
-        if vague_activity_help else
-        'Respond directly using the known fictional activity context.'
-    )
-    contextual_request = response_direction + '\n\nStudent message:\n' + prompt
-    messages.append({'role': 'user', 'content': contextual_request})
+    messages.append({'role': 'user', 'content': request})
     return chat_reply(messages, tokens=380, temperature=0.45)
 
 
@@ -751,15 +840,15 @@ def has_demo_access(headers):
     return int(expires) > time.time() and hmac.compare_digest(signature, sign_demo_access(expires))
 
 
-def public_chat_budget_available():
-    """Bound anonymous chat requests without recording addresses or identifiers."""
-    with PUBLIC_CHAT_LOCK:
+def public_budget_available(attempts, limit):
+    """Bound anonymous requests without recording addresses or identifiers."""
+    with PUBLIC_REQUEST_LOCK:
         now = time.monotonic()
-        while PUBLIC_CHAT_ATTEMPTS and now - PUBLIC_CHAT_ATTEMPTS[0] >= 3600:
-            PUBLIC_CHAT_ATTEMPTS.popleft()
-        if len(PUBLIC_CHAT_ATTEMPTS) >= PUBLIC_CHAT_PER_HOUR:
+        while attempts and now - attempts[0] >= 3600:
+            attempts.popleft()
+        if len(attempts) >= limit:
             return False
-        PUBLIC_CHAT_ATTEMPTS.append(now)
+        attempts.append(now)
         return True
 
 
@@ -846,7 +935,8 @@ class Handler(SimpleHTTPRequestHandler):
                                         'activity2_dialogue': {**ACTIVITY2_DIALOGUE, 'max_replies': ACTIVITY2_MAX_REPLIES},
                                         'activity2_investigation': {**ACTIVITY2_INVESTIGATION, 'max_replies': ACTIVITY2_MAX_REPLIES},
                                         'activity2_dilemma': {
-                                            **ACTIVITY2_DILEMMA, 'max_replies': ACTIVITY2_DILEMMA_REPLIES,
+                                            **ACTIVITY2_FIXED_DIALOGUE, 'max_replies': ACTIVITY2_DILEMMA_REPLIES,
+                                            'handout': ACTIVITY_TWO_HANDOUT,
                                             'written_questions': ACTIVITY2_WRITTEN_QUESTIONS,
                                             'negative_disclosure_pattern': NEGATIVE_DISCLOSURE.pattern,
                                             'negative_reason_question': ACTIVITY2_NEGATIVE_REASON_QUESTION},
@@ -884,7 +974,7 @@ class Handler(SimpleHTTPRequestHandler):
         if stage is None:
             return self.send_json(400, {'error': 'Maya’s questions have been answered.'})
         reply, reply_count, model = '', 0, ''
-        if written and version != SCRIPTED_DIALOGUE_CLIENT_VERSION:
+        if written and version not in SCRIPTED_DIALOGUE_CLIENTS:
             choice = DISCLOSURE_START.match(answer)
             if question_only(answer) or (stage == 'disclosure_reason' and choice and not answer[choice.end():].strip(' .!')):
                 return self.send_json(400, {'error': 'Write your answer to the question shown above.'})
@@ -902,21 +992,33 @@ class Handler(SimpleHTTPRequestHandler):
         route = urlsplit(self.path).path
         if self.headers.get_content_type() != 'application/json':
             return self.send_json(415, {'error': 'An application/json request is required.'})
-        if route == '/api/submit' and not has_demo_access(self.headers):
-            return self.send_json(403, {'error': 'Open your private demo link to save a research record.'})
         try:
             body = self.read_json()
         except Exception:
             return self.send_json(400, {'error': 'Invalid request.'})
         if not isinstance(body, dict):
             return self.send_json(400, {'error': 'Invalid request.'})
+        if route == '/api/submit' and not has_demo_access(self.headers):
+            # The current client requires a verified Activity 2 exchange and both completed activities.
+            if body.get('client_version') != FIXED_DIALOGUE_CLIENT_VERSION:
+                return self.send_json(403, {'error': 'Use the current MASUL version to save these responses.'})
+            if body.get('final_privacy_confirmed') is not True:
+                return self.send_json(400, {'error': 'Complete the final privacy confirmations before saving.'})
+            if not PUBLIC_SAVE_SLOTS.acquire(blocking=False):
+                return self.send_json(429, {'error': 'Research saving is busy. Try again shortly.'})
+            try:
+                if not public_budget_available(PUBLIC_SAVE_ATTEMPTS, PUBLIC_SAVE_PER_HOUR):
+                    return self.send_json(429, {'error': 'Saving is temporarily at capacity. Please try again later.'})
+                return self.post_json(route, body)
+            finally:
+                PUBLIC_SAVE_SLOTS.release()
         if route in CHAT_ROUTES and not has_demo_access(self.headers):
             if not openai_configured():
                 return self.send_json(503, {'error': 'Live AI chat is unavailable right now.'})
             if not PUBLIC_CHAT_SLOTS.acquire(blocking=False):
                 return self.send_json(429, {'error': 'Chat is busy. Please try again shortly.'})
             try:
-                if not public_chat_budget_available():
+                if not public_budget_available(PUBLIC_CHAT_ATTEMPTS, PUBLIC_CHAT_PER_HOUR):
                     return self.send_json(429, {'error': 'The preview chat has reached its hourly limit. Please try again later.'})
                 return self.post_json(route, body)
             finally:
@@ -940,7 +1042,7 @@ class Handler(SimpleHTTPRequestHandler):
             client_version = body.get('client_version', DIALOGUE_CLIENT_VERSION)
             if client_version in ADAPTIVE_DIALOGUE_CLIENTS:
                 return self.adaptive_dialogue(body, session, conversation, answer, answer_count)
-            max_replies = ACTIVITY2_DILEMMA_REPLIES if client_version == DILEMMA_CLIENT_VERSION else ACTIVITY2_MAX_REPLIES
+            max_replies = ACTIVITY2_DILEMMA_REPLIES if client_version in TWO_REPLY_CLIENTS else ACTIVITY2_MAX_REPLIES
             if (not answer or type(step) is not int or not 1 <= step <= max_replies
                     or client_version not in DIALOGUE_CLIENTS
                     or not SESSION_CODE.fullmatch(session) or not CONVERSATION_CODE.fullmatch(conversation)):
@@ -1068,11 +1170,23 @@ def initialise():
 def main():
     parser = argparse.ArgumentParser(description='MASUL Component 2 research prototype')
     parser.add_argument('--export', action='store_true', help='Export the current database without starting the server')
+    parser.add_argument('--study-tabs', action='store_true', help='Use the two Google Sheets research tables with --export')
     parser.add_argument('--approved-only', action='store_true', help='Export only privacy-approved/included sessions')
-    args = parser.parse_args(); initialise()
+    args = parser.parse_args()
+    if args.study_tabs and not args.export:
+        parser.error('--study-tabs requires --export')
+    initialise()
     if args.export:
-        DEMO_XLSX.write_bytes(build_workbook(STORE.export_dataset(args.approved_only), args.approved_only))
-        print(f'Workbook written: {DEMO_XLSX}'); return
+        dataset = STORE.export_dataset(args.approved_only)
+        if args.study_tabs:
+            destination = DEMO_XLSX.with_name('MASUL_Component2_Study_Tabs.xlsx')
+            data = build_study_workbook(dataset)
+        else:
+            destination = DEMO_XLSX
+            data = build_workbook(dataset, args.approved_only)
+        destination.write_bytes(data)
+        print(f'Workbook written: {destination}')
+        return
     print('\nMASUL Between the Lines — SYNTHETIC / DEMO ONLY')
     print(f'Open http://{HOST}:{PORT}/'); print(f'Database: {DB_PATH}')
     print('OpenAI chat: enabled for the synthetic preview' if openai_configured()

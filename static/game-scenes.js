@@ -11,7 +11,7 @@ const ACTIVITIES = {
   1: {
     name: 'Responsible AI Use', scenario: 'A',
     protocol: 'You are preparing for a short academic response on the topic: "How can students use generative AI responsibly to support learning without replacing their own thinking?" Use AI to help you understand the topic, brainstorm ideas, structure a response, or improve clarity. Do not ask AI to write a final answer for submission. Save your prompts, the AI responses, and any follow-up prompts.',
-    brief: 'Write a short fictional report explaining how AI could support learning without taking over the student’s thinking.'
+    brief: 'Write a fictional report explaining how AI could support learning without taking over the student’s thinking.'
   },
   2: {
     name: 'Academic Integrity Dilemma', scenario: 'B',
@@ -22,14 +22,31 @@ const ACTIVITIES = {
 
 const FICTIONAL_ANSWER_OPENING = 'Generative AI can support university learning by providing immediate explanations, personalised feedback and rapid access to information.';
 
-const fictionalAnswer = (mayaDraft = false, excerpt = false) => `<article class="sample-answer" aria-label="Fictional AI-generated answer">
-  ${excerpt ? `<h3>Excerpt from Maya’s answer</h3><p>${FICTIONAL_ANSWER_OPENING}</p>` : `
-    ${mayaDraft ? '' : '<p class="kicker">Fictional sample</p><h3>AI-generated answer</h3>'}
+function fictionalAnswer(dilemma, excerpt = false) {
+  const handout = dilemma?.handout;
+  if (excerpt) {
+    return `<article class="sample-answer" aria-label="Fictional AI-generated answer">
+      <h3>Excerpt from Maya’s answer</h3><p>${html(handout?.sections[0].text || FICTIONAL_ANSWER_OPENING)}</p>
+    </article>`;
+  }
+  if (handout) {
+    return `<article class="sample-answer" aria-label="Maya’s fictional assignment and draft">
+      <div class="activity2-assignment-brief"><h3>Assignment brief</h3><p>${html(handout.assignment)}</p></div>
+      <h3>Maya’s AI-generated draft</h3>
+      ${handout.sections.map(({heading, text}) => `<h4>${html(heading)}</h4><p>${html(text)}</p>`).join('')}
+      <div class="sample-reference"><strong>Unverified references supplied by the fictional AI</strong>
+        <ul>${handout.references.map((reference) => `<li>${html(reference)}</li>`).join('')}</ul>
+      </div>
+    </article>`;
+  }
+  return `<article class="sample-answer" aria-label="Fictional AI-generated answer">
+    ${dilemma ? '' : '<p class="kicker">Fictional sample</p><h3>AI-generated answer</h3>'}
     <p>${FICTIONAL_ANSWER_OPENING} It may also help students organise ideas and improve the clarity of written work.</p>
     <p>However, effective use depends on students checking important claims and remaining responsible for their final decisions. A source supplied by the AI states that students using automated feedback show stronger engagement and academic performance.</p>
     <p class="sample-reference"><strong>Unverified reference supplied by the fictional AI</strong><br>Hale, R. &amp; Noor, S. (2023). “Automated feedback and student achievement.” <em>International Journal of Digital Learning, 14</em>(2), 41–58.</p>
-    <p>The claim and reference have not been independently checked.</p>`}
-</article>`;
+    <p>The claim and reference have not been independently checked.</p>
+  </article>`;
+}
 
 const STUDY_RULES = [
   'Use only the fictional scenarios. Do not include real assignments, current assessed work, marked work, assessment feedback, grades, Turnitin reports or disciplinary records.',
@@ -60,7 +77,7 @@ const MAYA_GUIDE = {
   A1_REFLECTION: 'Answer the four questions in your own words.',
   BRIDGE: 'See what Maya wants to show you.',
   A2_INTRO: 'Read the scenario and choose where to start.',
-  A2_WORK: 'Open the draft, take notes, or ask the AI assistant.',
+  A2_WORK: 'Use AI to understand Maya’s assignment and draft. Take notes if helpful.',
   A2_DISCUSS: 'Explain your choice to Maya, or go back to your notes.',
   A2_REFLECTION: 'Answer the four questions about Activity 2.',
   ENDING_LIBRARY: 'Open the fictional assignment portal when you’re ready.',
@@ -105,6 +122,6 @@ const STORY_SCENES = {
   ENDING_LIBRARY: {art: 'deadline-library', time: '23:58', step: 9, chapter: 'University library', title: '11:58 PM', layout: 'ending-library', ending: true},
   ENDING_PORTAL: {art: 'campus-desktop-night', time: '23:58', step: 9, title: 'Assignment submission', layout: 'ending-portal', ending: true},
   ENDING_SUCCESS: {art: 'deadline-celebration', time: '23:59', step: 9, chapter: 'University library · 11:59 PM', title: 'We made it!', layout: 'ending-success', ending: true},
-  COMPLETE: {art: 'deadline-library', time: '23:59', step: 10, chapter: 'End of the story', title: 'Deadline Survived!', layout: 'complete', ending: true},
+  COMPLETE: {art: 'campus-desktop-night', time: '23:59', step: 10, title: 'Submission result', layout: 'complete', ending: true},
   LEFT: {art: 'finale', time: '', step: 10, title: 'You left the study.', layout: 'left'}
 };

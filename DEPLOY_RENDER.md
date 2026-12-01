@@ -58,7 +58,7 @@ Open your existing **MUSAL_component2** service, then choose **Environment → A
 | `MASUL_DEMO_PASSWORD` | A separate, randomly generated invite code of at least 16 characters. Use Render’s **Generate** button or keep your existing value. |
 | `MASUL_APPROVED` | `0` |
 
-The regular HTTPS site link opens the public story preview with rate-limited live chat. To test synthetic research submission, append `#demo=YOUR_DEMO_CODE` to the homepage URL. Replace `YOUR_DEMO_CODE` with the value of `MASUL_DEMO_PASSWORD`. Keep the full link private. The browser removes the code from the address bar after opening the link and grants submission access for 24 hours. Open the original private link again when access expires.
+The regular HTTPS site link opens the public story preview with rate-limited live chat and synthetic submission. Saving requires both completed activities, a verified Activity 2 AI exchange and the final privacy checks. For optional private testing access, append `#demo=YOUR_DEMO_CODE` to the homepage URL using `MASUL_DEMO_PASSWORD`. The browser removes the code from the address bar after opening the private link.
 
 Try a fictional message to Maya and a fictional prompt in each activity. Use `MASUL_ADMIN_KEY` separately to open the Researcher dashboard.
 

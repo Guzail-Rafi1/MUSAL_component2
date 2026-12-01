@@ -31,13 +31,13 @@ The fabricated fixtures cover a two-activity multi-prompt session, a labelled sc
 
 Maya’s earlier story chats and the academic assistant use OpenAI with separate instructions. The default model is `gpt-4.1-mini`. If a request fails, participants can retry. The backend verifies submitted exchanges against signed model replies and discards the verification proofs before storage and export. Archived records retain their original provider and model labels.
 
-Set `OPENAI_API_KEY` in the server environment to enable rate-limited live chat on the regular homepage. Set `MASUL_DEMO_PASSWORD` (at least 16 characters) to test synthetic research submission. Append `#demo=YOUR_DEMO_CODE` to the homepage URL or enter the code in the privacy review at the end of a fictional run. Set `MASUL_ADMIN_KEY` separately for the Researcher dashboard. [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-synthetic-demo)
+Set `OPENAI_API_KEY` in the server environment to enable rate-limited live chat on the regular homepage. The normal link supports saving a synthetic session after both activities, one verified Activity 2 AI exchange and the final privacy checks. `MASUL_DEMO_PASSWORD` supports an optional private testing link with `#demo=YOUR_DEMO_CODE`. Set `MASUL_ADMIN_KEY` separately for the Researcher dashboard. [Render environment setup](DEPLOY_RENDER.md#use-openai-in-the-synthetic-demo)
 
 **Ask AI** opens the current activity’s workspace chat from anywhere in that activity, including its reflection screen. Both views share the message draft and transcript. The submitted exchange is recorded once under the corresponding activity.
 
 After both reflections, the fictional campus portal accepts the Activity 1 report from the workspace. The simulation stays in the browser. On **Deadline Survived!**, participants can review privacy and choose **Save research responses**. When Google Sheets sync is configured, the page confirms the research save after the backend confirms that sync. An unconfirmed save can be retried with the same session.
 
-Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. The final conversation about advice, disclosure and reasoning uses local answer rules and neutral scripted replies. Clarification questions keep the conversation open, and reflection becomes available once those three points are covered. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. Scripted lines use `response_source=scenario_prompt` and carry no model name. `03_Decisions` links only stated answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
+Activity 2 in the synthetic demo opens at the library table with Maya’s draft. A short help pop-up introduces the AI assistant the first time it opens. Maya asks two fixed questions about advice and disclosure. The disclosure question invites an explanation in the same reply. Reflection becomes available after both replies. Submitted dialogue appears in `04_AI_Turns` with `conversation_kind` set to `scenario_dialogue`. Scripted lines use `response_source=scenario_prompt` and carry no model name. `03_Decisions` links the recorded answers to their source turns and records deliberate switches to the AI chat tab. The academic chat and four protocol reflections retain their own records.
 
 OpenAI research analysis and summary generation are disabled for all records. The Researcher dashboard provides local review of archived summaries and exports the collected records.
 
@@ -92,7 +92,10 @@ For a command-line export:
 ```powershell
 python run.py --export
 python run.py --export --approved-only
+python run.py --export --study-tabs
 ```
+
+`--study-tabs` writes `MASUL_Component2_Study_Tabs.xlsx` using the same two tables as Google Sheets. Tool counts reflect recorded switches. Draft text appears on Activity 1 chat checkpoints when snapshot collection is enabled and the participant opted in.
 
 ## Google Sheets deployment sync
 
@@ -120,7 +123,7 @@ Do not enable this for live participants unless the PI/HREC and university appro
 
 ## Data and privacy behavior
 
-- The activities record written responses, reflections, academic choices and academic chat turns. Workspace switches and writing checkpoints are captured on deliberate tool changes and successful AI exchanges. Optional Activity 1 draft snapshots require the server permission flag and separate consent. The snapshots are excluded from OpenAI requests.
+- The activities record written responses, reflections, academic choices and academic chat turns. From `story-client-v14`, `tool_switch_count` counts direct Document ↔ AI Chat moves, including opening the floating chat from the document and returning. New research events have UTC timestamps. Older rows retain their original values. Optional Activity 1 text snapshots require the server permission flag and separate consent, and are captured at prompt send and reply arrival. The snapshots are excluded from OpenAI requests.
 - Each conversation turn is stored separately in chronological order; prompt-response pairs are derived during export.
 - Task responses, decisions, observed actions, and self-reports are separate. A selected verification/editing option is never treated as proof that the action occurred.
 - Final observed chatbot use is based on actual saved student prompts. If a participant initially selects independent work and later sends a prompt, the normalized route is `initial_independent_then_chatbot` and the final status is `chatbot_used`.

@@ -1,9 +1,7 @@
 """Validation for consented, fictional workspace checkpoints."""
 
-import re
-from datetime import datetime
-
 from research_privacy import redact_text
+from research_timestamps import event_timestamp
 
 
 MAX_WORKSPACE_ACTIONS = 200
@@ -12,12 +10,13 @@ AI_CHECKPOINTS = {'before_ai': 'user', 'after_ai': 'assistant'}
 ACTION_FIELDS = {'action_type', 'from_tool', 'to_tool', 'draft_word_count', 'draft_snapshot', 'occurred_at', 'source_turn_id'}
 
 
-def normalise_workspace_actions(entries, activity, capture_snapshots):
+def normalise_workspace_actions(entries, activity, capture_snapshots, *, tracked=False):
     if not isinstance(entries, list) or len(entries) > MAX_WORKSPACE_ACTIONS:
         raise ValueError('Invalid workspace action list.')
 
-    turns = {turn['turn_id']: turn['role'] for turn in activity['turns']}
+    turns = {turn['turn_id']: turn for turn in activity['turns']}
     actions = []
+    last_switch = None
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) - ACTION_FIELDS:
             raise ValueError('Invalid workspace action.')
@@ -31,16 +30,17 @@ def normalise_workspace_actions(entries, activity, capture_snapshots):
             raise ValueError('Invalid workspace tool switch.')
         if source is not None and not isinstance(source, str):
             raise ValueError('Invalid AI checkpoint reference.')
-        if (kind in AI_CHECKPOINTS and turns.get(source) != AI_CHECKPOINTS[kind]) or (kind not in AI_CHECKPOINTS and source):
+        turn = turns.get(source, {})
+        if (kind in AI_CHECKPOINTS and turn.get('role') != AI_CHECKPOINTS[kind]) or (kind not in AI_CHECKPOINTS and source):
             raise ValueError('The workspace checkpoint is missing its academic AI turn.')
-
-        occurred_at = entry.get('occurred_at')
-        if not isinstance(occurred_at, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z', occurred_at):
-            raise ValueError('Invalid workspace checkpoint timestamp.')
-        try:
-            datetime.fromisoformat(occurred_at.replace('Z', '+00:00'))
-        except ValueError as error:
-            raise ValueError('Invalid workspace checkpoint timestamp.') from error
+        occurred_at = event_timestamp(entry.get('occurred_at'), required=True)
+        if tracked and kind == 'tool_switch':
+            switch = occurred_at, previous, following
+            if {previous, following} != {'document', 'chat'} or switch == last_switch:
+                continue
+            last_switch = switch
+        if tracked and kind in AI_CHECKPOINTS and occurred_at != turn['created_at']:
+            raise ValueError('The workspace checkpoint timestamp must match its academic AI turn.')
 
         snapshot, redactions = None, 0
         if capture_snapshots and activity['id'] == 1 and kind in AI_CHECKPOINTS and isinstance(entry.get('draft_snapshot'), str):
@@ -52,4 +52,4 @@ def normalise_workspace_actions(entries, activity, capture_snapshots):
             'to_tool': following if kind == 'tool_switch' else None, 'draft_word_count': count,
             'draft_snapshot': snapshot, 'occurred_at': occurred_at, 'source_turn_id': source, 'redaction_count': redactions,
         })
-    return actions
+    return sorted(actions, key=lambda row: row['occurred_at']) if tracked else actions

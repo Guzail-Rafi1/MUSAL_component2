@@ -12,7 +12,7 @@ const secret = 'synthetic-webhook-test-secret';
 const activityTab = 'Student Activity Records';
 const actionTab = 'AI Conversations & Actions';
 const fixtures = JSON.parse(execFileSync(process.platform === 'win32' ? 'py' : 'python3', ['-c', `
-import io, json
+import io, json, os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from openpyxl import load_workbook
@@ -36,7 +36,15 @@ with TemporaryDirectory(dir='.tmp') as directory:
             workbook.close()
         else:
             incoming.append(build_google_sheets_payload(dataset, '${id}'))
-    print(json.dumps({'legacy': legacy, 'incoming': incoming, 'empty': build_google_sheets_payload({}, '${id}')}))
+    captured = None
+    if capture_dir := os.environ.get('MASUL_TEST_CAPTURE_DATA_DIR'):
+        database = Path(capture_dir) / 'masul_component2_demo.sqlite3'
+        assert database.is_file(), database
+        store = ResearchStore(database, Path('migrations/001_component2_research.sql'))
+        dataset = store.export_dataset()
+        assert len(dataset['sessions']) == 1 and dataset['sessions'][0]['completion_status'] == 'complete'
+        captured = build_google_sheets_payload(dataset, '${id}')
+    print(json.dumps({'legacy': legacy, 'incoming': incoming, 'empty': build_google_sheets_payload({}, '${id}'), 'captured': captured}))
 `], {cwd: root, encoding: 'utf8'}));
 
 function environment() {
@@ -163,3 +171,25 @@ test('partial migration keeps the legacy tabs available and safely retries with 
   assert.deepEqual([...receiver.tabs.keys()], [activityTab, actionTab]);
   assert.deepEqual(receiver.backup(), fixtures.legacy);
 });
+
+test('the existing two-tab receiver writes the complete browser-captured session and retries without duplicates',
+  {skip: !fixtures.captured}, () => {
+    const receiver = environment();
+    assert.equal(receiver.send(fixtures.empty).ok, true);
+    const existing = structuredClone(receiver.tabs);
+    const receipt = receiver.send(fixtures.captured);
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.spreadsheet_id, id);
+    for (const name of [activityTab, actionTab]) {
+      const previous = existing.get(name);
+      assert.deepEqual(receiver.tabs.get(name), [...previous, ...fixtures.captured.tables[name].slice(1)]);
+    }
+    const [headers, ...rows] = fixtures.captured.tables[actionTab];
+    const timestamp = headers.indexOf('occurred_at');
+    const times = rows.map(row => row[timestamp]);
+    assert.ok(times.every(time => typeof time === 'string' && !Number.isNaN(Date.parse(time))));
+    assert.deepEqual(times, [...times].sort());
+    const synced = structuredClone(receiver.tabs);
+    assert.equal(receiver.send(fixtures.captured).row_count, receipt.row_count);
+    assert.deepEqual(receiver.tabs, synced);
+  });

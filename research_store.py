@@ -34,17 +34,21 @@ FOLLOWUP_DIALOGUE_CLIENT_VERSION = 'story-client-v10'
 DIRECT_DIALOGUE_CLIENT_VERSION = 'story-client-v11'
 ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION = 'story-client-v12'
 SCRIPTED_DIALOGUE_CLIENT_VERSION = 'story-client-v13'
-DIRECT_DIALOGUE_CLIENTS = (DIRECT_DIALOGUE_CLIENT_VERSION, ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENT_VERSION)
+TRACKED_CLIENT_VERSION = 'story-client-v14'
+FIXED_DIALOGUE_CLIENT_VERSION = 'story-client-v15'
+TIMESTAMPED_CLIENTS = (TRACKED_CLIENT_VERSION, FIXED_DIALOGUE_CLIENT_VERSION)
+SCRIPTED_DIALOGUE_CLIENTS = (SCRIPTED_DIALOGUE_CLIENT_VERSION, TRACKED_CLIENT_VERSION)
+DIRECT_DIALOGUE_CLIENTS = (DIRECT_DIALOGUE_CLIENT_VERSION, ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, *SCRIPTED_DIALOGUE_CLIENTS)
 ADAPTIVE_DIALOGUE_CLIENTS = (ADAPTIVE_DIALOGUE_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION, *DIRECT_DIALOGUE_CLIENTS)
 DIALOGUE_CLIENTS = (DIALOGUE_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION, DILEMMA_CLIENT_VERSION,
-                    *ADAPTIVE_DIALOGUE_CLIENTS)
+                    *ADAPTIVE_DIALOGUE_CLIENTS, FIXED_DIALOGUE_CLIENT_VERSION)
 
 
 def requires_ai_exchange(activity_id, client_version=None, approved=False):
     """Keep the original exchange requirements when interpreting older records."""
     if approved:
         return True
-    if client_version in (ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENT_VERSION):
+    if client_version in (ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, *SCRIPTED_DIALOGUE_CLIENTS, FIXED_DIALOGUE_CLIENT_VERSION):
         return int(activity_id) == 2
     if client_version in (LIVE_CLIENT_VERSION, *DIALOGUE_CLIENTS):
         return False
@@ -52,7 +56,7 @@ def requires_ai_exchange(activity_id, client_version=None, approved=False):
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
 def new_id(prefix):
@@ -360,20 +364,20 @@ class ResearchStore:
 
         for sequence, decision in enumerate(activity.get('decisions', []), 1):
             connection.execute(
-                'INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (decision.get('decision_id') or new_id('D'), session_code, activity_id, sequence,
                  decision.get('decision_type', 'other'), decision.get('scenario_context', ''),
                  json_text(decision.get('options_presented', [])), decision.get('selected_option_id', ''),
                  decision.get('selected_option_label', ''), decision.get('observed_action', 'selected_option'),
-                 1 if decision.get('self_reported') else 0, decision.get('source_turn_id'))
+                 1 if decision.get('self_reported') else 0, decision.get('source_turn_id'), decision.get('occurred_at'))
             )
 
         for turn in activity.get('dialogue_turns', []):
             connection.execute(
-                'INSERT INTO activity_dialogue VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO activity_dialogue VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (turn['turn_id'], session_code, activity_id, turn['conversation_id'], turn['turn_number'],
                  turn['follow_up_to_turn_id'], turn['role'], turn['content'], turn['model_name'],
-                 turn['response_source'], turn['dialogue_stage'], turn['redaction_count'])
+                 turn['response_source'], turn['dialogue_stage'], turn['redaction_count'], turn.get('occurred_at'))
             )
 
         pair_number = 0

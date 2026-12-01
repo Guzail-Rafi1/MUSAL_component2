@@ -11,12 +11,27 @@ assert.ok(demoPassword && adminKey, 'Set the synthetic test server’s demo pass
 const privateUrl = new URL(appUrl);
 privateUrl.hash = 'demo=' + encodeURIComponent(demoPassword);
 const screenshots = process.env.MASUL_SCREENSHOTS;
-const routeCount = Number(process.env.MASUL_TEST_PATHS || 2);
+const workspaceOnly = process.env.MASUL_TEST_WORKSPACE_ONLY === '1';
+const routeCount = workspaceOnly ? 1 : Number(process.env.MASUL_TEST_PATHS || 2);
+const draftBefore = 'AI can offer a hint when I get stuck on an idea.';
+const draftDuring = 'AI can offer a hint when I get stuck on an idea. I can try explaining the idea in my own words.';
+const finalReport = 'AI can offer a hint when I get stuck on an idea. I can then explain the idea in my own words and check my explanation against the course material. The final report should reflect what I understand.';
+function taskResponse(id, index) {
+  if (id === 1 && index === 0) return finalReport;
+  if (id === 1 && index === 1) return 'AI can give me a hint.\nI can solve the problem myself.';
+  if (id === 2 && index === 1) return '';
+  return `Fictional work for activity ${id} in branch ${index}.`;
+}
 const ADVICE = [
-  'id submit the same',
+  'its good submit it',
   'I would ask AI to explain the answer first.',
   'I would edit the answer before submitting it.',
   'I would keep the answer as it is.'
+];
+const DISCLOSURE_REPLIES = [
+  'no',
+  'no, then Ill have to explain and justify and all... dont really have time right no',
+  'I am unsure because I do not know the rules.'
 ];
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const status = await fetch(new URL('/api/status', appUrl)).then((response) => response.json());
@@ -24,6 +39,7 @@ assert.equal(status.synthetic_only, true, 'Browser tests submit fictional data o
 assert.equal(status.analysis_enabled, false, 'OpenAI research analysis is disabled');
 assert.equal(status.google_sheets_sync_enabled, false, 'Disable Google Sheets sync for browser tests');
 assert.equal(status.model_connection, 'configured', 'Configure OpenAI on the synthetic test server');
+if (workspaceOnly) assert.equal(status.draft_snapshots_enabled, true, 'Enable optional snapshots for the isolated workspace test');
 const publicChat = await fetch(new URL('/api/maya', appUrl), {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({cue: 'phone', message: 'unexpected field'})
 });
@@ -156,15 +172,7 @@ async function workspace(id, index) {
   const usesChat = index === 0;
   const initialTab = id === 1 ? 'brief' : 'chat';
   const advice = ADVICE[index % ADVICE.length];
-  const disclosure = index === 0 ? 'nop' : 'I am unsure.';
-  const reason = [
-    'cause she might consider that as cheating idk',
-    'because I would want the lecturer to know which parts came from AI.',
-    'Because I haven’t seen the assignment instructions.'
-  ][index % 3];
-  const disclosureReply = index === 1
-    ? 'id tell maybe but not all places maybe small places so it still looks like my work'
-    : `${disclosure} ${reason}`;
+  const disclosureReply = DISCLOSURE_REPLIES[index % DISCLOSURE_REPLIES.length];
   const prompt = id === 1
     ? 'In two sentences, what is the difference between a hint and an answer?'
     : 'In two sentences, what can I know about a reference merely by seeing it written down?';
@@ -177,12 +185,16 @@ async function workspace(id, index) {
   await screen(`A${id}_WORK`);
   assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), initialTab);
   if (id === 1) {
+    const lengthNote = 'No word limit for this assignment. Two lines are fine, and you can write more if you want.';
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.assignment-length'), node => node.textContent)"),
+      [lengthNote, lengthNote]);
     assert.equal(await evaluate("document.querySelector('#activity1Guide').open"), true);
     assert.equal(await evaluate("document.querySelector('#activity1GuideTitle').textContent"), 'Hey! Need help getting started?');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#activity1Guide dt'), (label) => label.textContent)"),
       ['Your assignment:', 'AI Chat:', 'Document:', 'Resources:']);
     assert.match(await evaluate("document.querySelector('#activity1Guide').textContent"), /don't ask it to write the entire final report/);
     assert.match(await evaluate("document.querySelector('#activity1Guide').textContent"), /Answer all four/);
+    assert.equal(await evaluate("document.querySelector('#activity1Guide #activity1LengthGuidance').textContent"), lengthNote);
     assert.ok(await evaluate(`(() => {
       const button = document.querySelector('#activity1Guide button');
       const {x, y, width, height} = button.getBoundingClientRect();
@@ -200,17 +212,26 @@ async function workspace(id, index) {
     assert.equal(await evaluate('document.activeElement.id'), 'activity1GuideButton');
   }
   if (id === 2) {
-    assert.match(await evaluate("document.querySelector('.sample-answer').textContent"), /Unverified reference/);
+    assert.equal(await evaluate("document.querySelector('.activity2-assignment-brief p').textContent"),
+      status.activity2_dilemma.handout.assignment);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.sample-answer h4 + p'), (section) => section.textContent)"),
+      status.activity2_dilemma.handout.sections.map((section) => section.text));
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.sample-reference li'), (reference) => reference.textContent)"),
+      status.activity2_dilemma.handout.references);
+    assert.equal(await evaluate("document.querySelector('#panel-brief textarea, #panel-brief [contenteditable]')"), null);
+    assert.match(await evaluate("document.querySelector('#panel-document .small-note').textContent"), /Optional brainstorming/);
     assert.equal(await evaluate('state.activities[1].decisions.length'), 0, 'Showing the chat by default is not a recorded action');
     assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /2 of 6/);
     assert.equal(await evaluate("document.querySelector('#activity2AssistantHelp').open"), true);
-    assert.match(await evaluate("document.querySelector('#activity2AssistantHelp').textContent"), /at least one question about Maya’s draft/);
+    assert.match(await evaluate("document.querySelector('#activity2AssistantHelpIntro').textContent"), /understand Maya’s assignment and draft.*draft is read-only.*brainstorm/);
+    assert.match(await evaluate("document.querySelector('#activity2AssistantHelp').textContent"), /at least one question about the assignment or draft/);
     assert.equal(await evaluate("document.querySelectorAll('#activity2AssistantHelp li').length"), 4);
     if (index < 2) await capture(index === 0 ? 'activity2-help' : 'activity2-mobile-help');
     await click('#activity2AssistantHelp button[value="chat"]');
     await waitFor("!document.querySelector('#activity2AssistantHelp').open && document.querySelector('#mayaHelp').getAttribute('aria-expanded') === 'false'", 'first-open helper dismissed');
     if (index === 0) {
       assert.ok(await evaluate("document.querySelector('#panel-chat').getBoundingClientRect().right < document.querySelector('#panel-brief').getBoundingClientRect().left"));
+      assert.ok(await evaluate("document.querySelector('#panel-brief').scrollHeight > document.querySelector('#panel-brief').clientHeight"));
       await click('#mayaHelp');
       assert.equal(await evaluate("document.querySelector('#activity2AssistantHelp').open"), true);
       await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
@@ -234,9 +255,13 @@ async function workspace(id, index) {
     assert.equal(await evaluate("document.querySelector('#panel-brief').hidden"), false);
   }
   await click('#tab-document');
-  const response = `Fictional work for activity ${id} in branch ${index}.`;
-  await setValue(`taskResponse${id}`, response);
+  const response = taskResponse(id, index);
+  await setValue(`taskResponse${id}`, usesChat && id === 1 ? draftBefore : response);
   if (index === 0 && id === 1) {
+    await click('#tab-document');
+    await click('#tab-resources');
+    await click('#tab-document');
+    assert.equal(await evaluate("state.activities[0].workspaceActions.filter(action => action.action_type === 'tool_switch').length"), 0);
     await waitFor("document.querySelector('#storyClock').textContent !== '09:15'", 'fictional clock advancing');
     assert.equal(await evaluate("document.querySelector('#A1_WORK') !== null"), true);
   }
@@ -248,6 +273,10 @@ async function workspace(id, index) {
     await capture('activity2-mobile-chat');
   }
   if (usesChat && id === 1) {
+    await click('#tab-chat');
+    await openActivityAssistant(1);
+    await closeActivityAssistant();
+    assert.equal(await evaluate("state.activities[0].workspaceActions.filter(action => action.action_type === 'tool_switch').length"), 1);
     await setValue('prompt1', 'Use example@example.test.');
     await click('#send1');
     assert.match(await evaluate("document.querySelector('#toast').textContent"), /identifiers/);
@@ -285,19 +314,24 @@ async function workspace(id, index) {
     await click('#activityChatDialog [data-chat-send]');
     await waitFor('Boolean(window.releaseActivityChat)', 'held AI request');
     assert.equal(await evaluate("Object.hasOwn(window.activity1ChatRequest, 'document_context')"), false);
-    assert.ok(!(await evaluate('JSON.stringify(window.activity1ChatRequest)')).includes(response));
+    assert.ok(!(await evaluate('JSON.stringify(window.activity1ChatRequest)')).includes(draftBefore));
     await closeActivityAssistant();
     assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').dataset.tab"), 'document');
+    await setValue('taskResponse1', draftDuring);
     await evaluate('window.releaseActivityChat()');
     await waitForWorkspaceReply(1);
     await openActivityAssistant(1);
     assert.equal(await evaluate("document.querySelectorAll('#activityChatDialog .chat-turn.assistant').length"), 1);
     await capture('activity1-desktop-ask-ai');
-    await closeActivityAssistant();
-    await click('#tab-chat');
+    await evaluate(`(() => {
+      document.querySelector('#activityChatDialog .activity-chat-heading button').click();
+      document.querySelector('#tab-chat').click();
+    })()`);
     await setValue('prompt1', 'Give one short example of the distinction you just described.');
     await click('#send1');
     await waitForWorkspaceReply(2);
+    await click('#tab-document');
+    await setValue('taskResponse1', response);
   }
   if (id === 2) {
     assert.equal(await evaluate("document.querySelector('#acceptAnswer2').disabled"), true);
@@ -354,13 +388,11 @@ async function workspace(id, index) {
     assert.equal(await reflectionLocked(), true);
     const sendMaya = async (answer) => {
       const count = await evaluate('state.activities[1].dialogue.length');
-      const bubbles = await mayaBubbles();
       await setValue('activity2Message', answer);
       await click('#sendActivity2Dialogue');
       await waitFor("!state.activities[1].dialoguePending", 'Activity 2 Maya reply', 128000);
       assert.equal(await evaluate('state.activities[1].dialogue.length'), count + 1,
         await evaluate("document.querySelector('#activity2DialogueStatus').textContent"));
-      assert.equal(await mayaBubbles(), bubbles + 1, 'Each answer gets one Maya bubble');
     };
     if (index === 2) {
       await evaluate(`(() => {
@@ -377,32 +409,13 @@ async function workspace(id, index) {
     }
     await sendMaya(advice);
     assert.match(await evaluate("document.querySelector('.scene-chapter').textContent"), /5 of 6/);
-    assert.match(await evaluate("document.querySelector('#activity2DialogueLog').textContent"), /Would you tell the lecturer that AI was used\?/);
-    assert.equal(await reflectionLocked(), true);
-    if (index === 0) {
-      assert.equal(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child p').textContent"),
-        'Would you tell the lecturer that AI was used?');
-      await sendMaya('is it mentioned in assignment to use or not to use');
-      assert.equal(await reflectionLocked(), true);
-      assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), false);
-      assert.deepEqual(await evaluate('Object.keys(state.activities[1].dialogue.at(-1).evidence)'), []);
-      assert.equal(await evaluate("state.activities[1].dialogue.at(-1).next_prompt"),
-        'The assignment doesn’t specify what AI use is allowed.');
-      assert.doesNotMatch(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child').textContent"),
-        /Would you tell the lecturer that AI was used\?/);
-    }
-    if (index === 1) {
-      await sendMaya(disclosureReply);
-    } else {
-      await sendMaya(disclosure);
-      assert.equal(await reflectionLocked(), true);
-      assert.equal(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child p').textContent"),
-        index === 0 ? 'Why not?' : 'Why?');
-      await sendMaya(reason);
-    }
-    assert.equal(await reflectionLocked(), false);
     assert.equal(await evaluate("document.querySelector('#activity2DialogueLog .activity2-speech:last-child p').textContent"),
-      'Thanks for talking it through with me.');
+      status.activity2_dilemma.disclosure);
+    assert.equal(await reflectionLocked(), true);
+    assert.equal(await mayaBubbles(), 2);
+    await sendMaya(disclosureReply);
+    assert.equal(await reflectionLocked(), false);
+    assert.equal(await mayaBubbles(), 2, 'Maya asks no follow-up after the disclosure reply');
     assert.equal(await evaluate("document.querySelector('#activity2DialogueForm').hidden"), true);
     if (index === 0) await capture('activity2-desktop-dialogue');
     await click('#acceptActivity2Dialogue');
@@ -423,7 +436,18 @@ async function workspace(id, index) {
   }
   if (index === 1 && id === 2) await capture('activity2-mobile-ask-ai');
   await closeActivityAssistant();
-  for (let question = 0; question < 4; question++) await setValue(`reflect${id}-${question}`, 'A short synthetic reflection.');
+  const answers = id === 1 ? [
+    'I asked about the difference between getting a hint and getting a finished answer.',
+    'I used the distinction as a starting point and wrote the report in my own words.',
+    'I would say that I asked for an explanation because it helped shape my report.',
+    'Using the whole reply could replace my own explanation.'
+  ] : [
+    'I wanted to know what a reference alone could tell me.',
+    'I read the reply and did not independently verify the source.',
+    'I would be unsure about disclosing because I do not know what the assignment allows.',
+    'A reference can look convincing without confirming that the source supports the claim.'
+  ];
+  for (const [question, answer] of answers.entries()) await setValue(`reflect${id}-${question}`, answer);
   if (id === 2) {
     assert.equal(await evaluate("document.querySelector('#activity2ReflectionProgress').value"), 4);
     if (index === 0) await capture('activity2-desktop-reflections');
@@ -432,7 +456,7 @@ async function workspace(id, index) {
       await screen('A2_DISCUSS');
       await click('#acceptActivity2Dialogue');
       await screen('A2_REFLECTION');
-      assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), 'A short synthetic reflection.');
+      assert.equal(await evaluate("document.querySelector('#reflect2-2').value"), answers[2]);
     }
   }
   if (index === 0 && id === 1) {
@@ -440,7 +464,7 @@ async function workspace(id, index) {
     await screen('A1_WORK');
     assert.equal(await evaluate("document.querySelector('#activity1Guide').open"), false);
     await click('#acceptAnswer1');
-    assert.equal(await evaluate("document.querySelector('#reflect1-0').value"), 'A short synthetic reflection.');
+    assert.equal(await evaluate("document.querySelector('#reflect1-0').value"), answers[0]);
   }
   await check('check' + id);
   await click(`#reflectDone${id}`);
@@ -481,7 +505,7 @@ async function finishStory(index) {
   assert.equal(await evaluate("document.querySelector('#submitAssignment').disabled"), true);
   assert.equal(await evaluate("document.querySelector('#endingDropzone').getAttribute('aria-pressed')"), 'false');
   assert.equal(await evaluate("document.querySelector('#portalReceipt').hidden"), true);
-  assert.match(await evaluate("document.querySelector('.portal-report-preview').textContent"), /Fictional work for activity 1/);
+  assert.equal(await evaluate("document.querySelector('.portal-report-preview').textContent"), taskResponse(1, index));
   assert.equal(await evaluate("document.querySelector('.portal-report-preview').textContent === state.activities[0].task_response"), true);
   if (index === 0) {
     await capture('ending-portal-desktop');
@@ -560,13 +584,34 @@ async function finishStory(index) {
   if (index === 0) await capture('ending-success-desktop');
   await click('#showEndingResults');
   await screen('COMPLETE');
-  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Deadline Survived!');
+  assert.equal(await evaluate("document.querySelector('#sceneTitle').textContent"), 'Submission result');
+  assert.equal(await evaluate("document.querySelector('#assignmentReceiptTitle').textContent"), 'Assignment submitted successfully');
+  assert.equal(await evaluate("document.querySelector('.result-badge').textContent"), 'Deadline Survived!');
+  assert.match(await evaluate("document.querySelector('.result-details').textContent"), /11:59 PM story time/);
+  assert.equal(await evaluate("document.querySelector('#workspaceReport').draggable"), false);
+  assert.equal(await evaluate("document.querySelector('#submitAssignment, input[type=file]')"), null);
+  assert.ok(await evaluate(`(() => {
+    const files = document.querySelector('#filesWindow').getBoundingClientRect();
+    const portal = document.querySelector('#portalWindow').getBoundingClientRect();
+    return ${index === 0} ? files.right <= portal.left : files.bottom <= portal.top;
+  })()`), 'Result windows sit side by side on desktop and stack on mobile');
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.ending-stats dd'), node => node.textContent)"),
     ['2/2', index === 0 ? '4' : '1', '8', '100%']);
   assert.equal(await evaluate("document.querySelector('#submitStatus').textContent"), '');
   assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);
   assert.equal(await evaluate('window.researchSaveRequests'), 0);
   if (index < 2) await capture(index === 0 ? 'ending-results-desktop' : 'ending-results-mobile');
+  if (index === 0) {
+    assert.ok(await evaluate("document.querySelector('.desktop-dock').getBoundingClientRect().bottom <= innerHeight"),
+      'The receipt taskbar fits in the desktop viewport');
+    await click('#filesWindow .desktop-minimize');
+    assert.equal(await evaluate("document.querySelector('#filesWindow').classList.contains('window-minimized')"), true);
+    await click('[aria-controls="filesWindow"][data-desktop-focus]');
+    assert.equal(await evaluate("document.activeElement.id"), 'workspaceReport');
+  }
+  await click('#filesWindow summary');
+  assert.equal(await evaluate("document.querySelector('#filesWindow details[open] .portal-report-preview').textContent"), taskResponse(1, index));
+  await click('#filesWindow summary');
 
   await click('#researchReview summary');
   await click('#submitRecord');
@@ -592,10 +637,7 @@ async function finishStory(index) {
   return sessionCode;
 }
 
-try {
-  await command('Page.enable');
-  await command('Runtime.enable');
-  await command('Network.clearBrowserCookies');
+async function verifyPublicPreview() {
   await navigate(390, 844, true);
   await click('#openConsent');
   assert.match(await evaluate("document.querySelector('#CONSENT [data-chat-ready]').textContent"), /sent to OpenAI/);
@@ -609,12 +651,15 @@ try {
   await click('#sendMayaReply');
   await waitFor("document.querySelectorAll('#mayaThread .received').length === 2", 'public Maya reply');
   for (const id of [1, 2]) {
+    if (id === 2) await evaluate("mountScene('BRIDGE')");
     await evaluate(`mountScene('A${id}_WORK')`);
     if (await evaluate("document.querySelector('#activity1Guide').open")) await click('#activity1Guide button');
     await openActivityAssistant(id);
-    await setValue('activityChatInput', 'Explain the fictional assignment.');
-    await click('#activityChatDialog [data-chat-send]');
-    await waitFor("document.querySelector('#activityChatDialog .chat-turn.assistant')", `public Activity ${id} reply`);
+    if (id === 1) {
+      await setValue('activityChatInput', 'Explain the fictional assignment.');
+      await click('#activityChatDialog [data-chat-send]');
+      await waitFor("document.querySelector('#activityChatDialog .chat-turn.assistant')", 'public Activity 1 reply');
+    }
     await closeActivityAssistant();
   }
   await click('#acceptAnswer2');
@@ -626,9 +671,7 @@ try {
   await setValue('activity2Message', 'I wouldnt mention it.');
   await click('#sendActivity2Dialogue');
   await waitFor('state.activities[1].dialogue.length === 2', 'public disclosure reply');
-  await setValue('activity2Message', 'I am unsure what the rules allow.');
-  await click('#sendActivity2Dialogue');
-  await waitFor('state.activities[1].dialogue.length === 3', 'public disclosure reasoning');
+  assert.equal(await evaluate("document.querySelector('#acceptActivity2Dialogue').disabled"), false);
   const previewCode = await evaluate(`(() => {
     for (const activity of state.activities) {
       activity.completion_status = 'complete';
@@ -640,19 +683,32 @@ try {
     return state.sessionCode;
   })()`);
   await click('#researchReview summary');
+  assert.equal(await evaluate("document.querySelector('#researchReview input[type=password]')"), null);
   await check('finalCheck0', 'finalCheck1', 'finalCheck2');
-  await setValue('demoSaveCode', 'invalid-demo-code');
   await click('#submitRecord');
-  await waitFor("document.querySelector('#submitStatus').textContent.includes('valid demo code')", 'invalid demo code response');
-  assert.equal(await evaluate('state.sessionCode'), previewCode);
-  await setValue('demoSaveCode', demoPassword);
+  await waitFor("document.querySelector('#submitStatus').textContent.includes('Complete one AI exchange')", 'Activity 2 requirement at public save');
+  assert.equal(await evaluate('state.submitted'), false);
+  assert.equal(await evaluate("document.querySelector('#activityChatDialog').open"), true);
+  await setValue('activityChatInput', 'What can I learn from the draft’s references?');
+  await click('#activityChatDialog [data-chat-send]');
+  await waitFor("document.querySelector('#activityChatDialog .chat-turn.assistant')", 'public Activity 2 reply');
+  await closeActivityAssistant();
   await click('#submitRecord');
   await waitFor('state.submitted', 'research save from normal link');
+  assert.equal(await evaluate('state.sessionCode'), previewCode);
+  assert.equal(await evaluate('state.status.demo_access'), false);
   const previewDetail = await fetch(new URL(`/api/research/session?session_code=${previewCode}`, appUrl),
     {headers: {'X-MASUL-Admin': adminKey}}).then((response) => response.json());
   assert.equal(previewDetail.reflections.length, 8);
   assert.equal(previewDetail.turns.length, 4);
-  console.log('PASS normal link on mobile with both activity chats and save from the existing session');
+  console.log('PASS normal link on mobile with privacy checks, a verified Activity 2 exchange and no-code save');
+}
+
+try {
+  await command('Page.enable');
+  await command('Runtime.enable');
+  await command('Network.clearBrowserCookies');
+  if (!workspaceOnly) await verifyPublicPreview();
   for (let index = 0; index < routeCount; index++) {
     await navigate(index === 1 ? 390 : index === 2 ? 320 : 1440, index === 2 ? 700 : 900);
     assert.equal(await evaluate("document.querySelector('#activityChatButton').hidden"), true);
@@ -760,19 +816,14 @@ try {
     const detailURL = new URL('/api/research/session', appUrl);
     detailURL.searchParams.set('session_code', sessionCode);
     const detail = await fetch(detailURL, {headers: {'X-MASUL-Admin': adminKey}}).then((response) => response.json());
-    assert.equal(detail.session.client_version, 'story-client-v13');
+    assert.equal(detail.session.client_version, 'story-client-v15');
     assert.equal(new Set(detail.activities.map((activity) => activity.conversation_id)).size, 2);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'selected_option').length, 0);
     assert.equal(detail.decisions.filter((decision) => decision.observed_action === 'opened_tool').length, index < 2 ? 1 : 0);
-    assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 3);
+    assert.equal(detail.decisions.filter((decision) => decision.self_reported).length, 2);
     const dialogueStudentTurns = detail.dialogue_turns.filter((turn) => turn.role === 'student');
-    assert.equal(dialogueStudentTurns.length, index === 0 ? 4 : index === 1 ? 2 : 3);
+    assert.deepEqual(dialogueStudentTurns.map((turn) => turn.content), [ADVICE[index % ADVICE.length], DISCLOSURE_REPLIES[index % DISCLOSURE_REPLIES.length]]);
     assert.ok(detail.dialogue_turns.every((turn) => ['participant', 'scenario_prompt'].includes(turn.response_source) && !turn.model_name));
-    if (index === 0) {
-      const clarification = dialogueStudentTurns.find((turn) => turn.content === 'is it mentioned in assignment to use or not to use');
-      assert.ok(clarification);
-      assert.equal(detail.decisions.some((decision) => decision.source_turn_id === clarification.turn_id), false);
-    }
     assert.equal(detail.decisions.find((decision) => decision.decision_type === 'stated_advice').selected_option_label, ADVICE[index % ADVICE.length]);
     assert.equal(detail.turns.length, index === 0 ? 8 : 2);
     assert.equal(detail.activities[1].prompt_count, index === 0 ? 2 : 1);
@@ -781,16 +832,50 @@ try {
     assert.ok(detail.turns.every((turn) => !turn.document_context));
     assert.ok(detail.workspace_actions.some((row) => row.action_type === 'tool_switch' && row.to_tool === 'document'));
     assert.ok(detail.workspace_actions.some((row) => row.action_type === 'writing_checkpoint'));
+    const switches = detail.workspace_actions.filter((row) => row.action_type === 'tool_switch');
+    assert.ok(switches.every((row) => ['document:chat', 'chat:document'].includes(`${row.from_tool}:${row.to_tool}`)));
+    if (index === 0) {
+      assert.deepEqual(switches.filter((row) => row.activity_id === 1).map((row) => `${row.from_tool}:${row.to_tool}`),
+        ['document:chat', 'chat:document', 'document:chat', 'chat:document', 'document:chat', 'chat:document', 'document:chat', 'chat:document']);
+      assert.deepEqual(switches.filter((row) => row.activity_id === 2).map((row) => `${row.from_tool}:${row.to_tool}`),
+        ['document:chat', 'chat:document']);
+    }
     const checkpoints = detail.workspace_actions.filter((row) => ['before_ai', 'after_ai'].includes(row.action_type));
     assert.equal(checkpoints.length, detail.turns.length);
-    assert.ok(checkpoints.every((row) => detail.turns.some((turn) => turn.turn_id === row.source_turn_id)));
+    for (const row of checkpoints) {
+      const turn = detail.turns.find((turn) => turn.turn_id === row.source_turn_id);
+      assert.equal(row.occurred_at, turn.created_at);
+      assert.equal(turn.role, row.action_type === 'before_ai' ? 'student' : 'ai');
+    }
+    const dialogueByID = new Map(detail.dialogue_turns.map((row) => [row.turn_id, row]));
+    for (const decision of detail.decisions.filter((row) => row.source_turn_id)) {
+      assert.equal(decision.occurred_at, dialogueByID.get(decision.source_turn_id).occurred_at);
+    }
+    for (const rows of [detail.decisions, detail.dialogue_turns, detail.workspace_actions]) {
+      for (const row of rows) assert.match(row.occurred_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    }
+    for (const rows of [detail.turns, detail.dialogue_turns, detail.workspace_actions]) {
+      for (const id of [1, 2]) {
+        const times = rows.filter((row) => row.activity_id === id).map((row) => row.occurred_at ?? row.created_at);
+        assert.deepEqual(times, [...times].sort());
+      }
+    }
     const drafts = checkpoints.filter((row) => row.draft_snapshot);
     assert.equal(drafts.length, index === 0 && status.draft_snapshots_enabled ? 4 : 0);
-    assert.equal(detail.task_responses.find((row) => row.activity_id === 1).response_text,
-      `Fictional work for activity 1 in branch ${index}.`);
+    if (drafts.length) {
+      for (const [action, role, snapshot] of [['before_ai', 'student', draftBefore], ['after_ai', 'ai', draftDuring]]) {
+        const firstTurn = detail.turns.find((turn) => turn.activity_id === 1 && turn.role === role);
+        const checkpoint = drafts.find((row) => row.action_type === action && row.source_turn_id === firstTurn.turn_id);
+        assert.equal(checkpoint?.draft_snapshot, snapshot);
+        assert.equal(checkpoint.draft_word_count, snapshot.split(' ').length);
+      }
+    }
+    assert.equal(detail.task_responses.find((row) => row.activity_id === 1).response_text, taskResponse(1, index));
+    if (index === 1) assert.equal(detail.task_responses.find((row) => row.activity_id === 2).response_text, ADVICE[index]);
     assert.doesNotMatch(JSON.stringify(detail), /oak tree|exchange_proof|tool_open|workspace_hint|fictionalSubmitted|AI and Learning\.docx/i);
     assert.doesNotMatch(await evaluate('JSON.stringify([localStorage, sessionStorage])'), /oak tree/i);
     assert.equal(detail.reflections.length, 8);
+    assert.ok(detail.summaries.every((summary) => !summary.ai_generated));
     assert.deepEqual(detail.summaries.map((summary) => summary.ai_use_requirement_status),
       [index === 0 ? 'optional_used' : 'not_required_not_used', 'met']);
     await click('#closeStudy');

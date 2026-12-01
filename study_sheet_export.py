@@ -3,6 +3,8 @@
 import re
 from collections import Counter
 
+from research_timestamps import event_timestamp
+
 
 ACTIVITY_COLUMNS = (
     'record_id', 'session_code', 'activity_id', 'scenario_version', 'protocol_version', 'client_version',
@@ -29,6 +31,27 @@ def _cells(item, columns):
 
 def _word_count(text):
     return len(re.findall(r'\S+', text))
+
+
+def _order_events(events):
+    by_id = {row['record_id']: row for row in events}
+    channels = {'workspace': 0, 'academic_ai': 1, 'scenario_dialogue': 2, 'decision': 3, 'document': 4}
+
+    def sort_key(row):
+        try:
+            stamp = event_timestamp(row.get('occurred_at'))
+        except ValueError:
+            stamp = None  # Retain any legacy timestamp as recorded.
+        source = by_id.get(row.get('related_record_id'))
+        if source and row['event_type'] in ('before_ai', 'after_ai', 'student_choice'):
+            # Resolve same-millisecond ties using the linked turn's sequence.
+            channel, sequence = source['channel'], source['sequence']
+            offset = -1 if row['event_type'] == 'before_ai' else 1
+        else:
+            channel, sequence, offset = row['channel'], row.get('sequence', 0), 0
+        return (row['session_code'], stamp is None, stamp or '', row['activity_id'], channels[channel], sequence, offset)
+
+    events.sort(key=sort_key)
 
 
 def build_study_tables(dataset):
@@ -82,7 +105,7 @@ def build_study_tables(dataset):
             **row, 'record_id': row['action_id'], 'event_type': row['action_type'], 'channel': 'workspace',
             'sequence': row['action_sequence'], 'related_record_id': row['source_turn_id'],
         })
-    events.sort(key=lambda row: (_activity_key(row), row.get('occurred_at', ''), row['channel'], row.get('sequence', 0)))
+    _order_events(events)
     return {
         STUDY_SHEETS[0]: [list(ACTIVITY_COLUMNS), *(_cells(row, ACTIVITY_COLUMNS) for row in activity_rows)],
         STUDY_SHEETS[1]: [list(ACTION_COLUMNS), *(_cells(row, ACTION_COLUMNS) for row in events)],
