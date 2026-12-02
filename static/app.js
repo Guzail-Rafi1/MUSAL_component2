@@ -200,8 +200,6 @@ function renderBody(scene) {
         <p class="small-note">Choose where you want to start. You can switch tools at any time.</p>${choices(scene)}`;
     case 'a2-discuss':
       return activity2DialogueMarkup();
-    case 'workspace':
-      return workspaceMarkup(scene.activity);
     case 'reflection':
       return reflectionMarkup(scene.activity);
     case 'ending-library':
@@ -591,20 +589,30 @@ function mountScene(id, {focus = true} = {}) {
   const activity2Step = state.status.activity2_dilemma && ACTIVITY2_STEPS[id];
   if (activity2Step) root.classList.add('activity2-screen');
   const art = activity2Step === 1 ? 'maya-library-table' : scene.art;
-  const title = activity2Step === 1 ? 'Activity 2' : activity2Step === 2 ? 'Look into Maya’s answer' : scene.title;
+  const title = activity2Step === 1 ? 'Activity 2' : scene.title;
   const hideHeading = activity2Step === 1 || ['dialogue', 'thought'].includes(scene.layout);
   root.id = id;
   root.setAttribute('aria-labelledby', 'sceneTitle');
   const heading = ['ending-portal', 'complete'].includes(scene.layout) ? '' : `
     <p class="kicker scene-chapter">${activity2Step ? `Activity 2 · ${activity2Step} of 6` : scene.activity ? `Activity ${scene.activity} of 2` : id === 'P00' ? 'Interactive research experience' : html(scene.chapter || PROGRESS[scene.step])}</p>
     <h1 id="sceneTitle" tabindex="-1"${hideHeading ? ' class="sr-only"' : ''}>${html(title)}</h1>`;
+  const content = scene.layout === 'workspace' ? workspaceMarkup(scene.activity, heading) : heading + renderBody(scene);
   root.innerHTML = `<img class="scene-art" src="${image(art)}" alt="" fetchpriority="high">
-    <div class="screen-content"><div class="scene-panel">${heading}${renderBody(scene)}</div></div>`;
+    <div class="screen-content"><div class="scene-panel">${content}</div></div>`;
   const storySide = $('.story-side');
   const guide = $('#mayaGuide');
   const submissionGuide = $('#submissionGuideSlot', root);
   if (submissionGuide) submissionGuide.append(guide);
   else if (guide.parentElement !== storySide) storySide.insertBefore(guide, $('#activity1GuideButton'));
+  const workspaceRail = $('.workspace-rail', root);
+  const studyHelpButton = $('#activityChatButton');
+  if (workspaceRail) {
+    workspaceRail.append(storySide);
+    $('.workspace-help-slot', root).append(studyHelpButton);
+  } else if (storySide.parentElement !== document.body) {
+    $('#top').before(storySide);
+    studyHelpDialog.before(studyHelpButton);
+  }
   story.replaceChildren(root);
   if (activity2Step === 1) state.activities[1].dialogueIntroAt ??= eventTime();
   if (id === 'A2_DISCUSS') state.activities[1].dialogueAdviceAt ??= eventTime();
@@ -911,7 +919,7 @@ function activity2AssistantHelpMarkup() {
   </dialog>`;
 }
 
-function workspaceMarkup(id) {
+function workspaceMarkup(id, heading) {
   const activity = state.activities[id - 1];
   const dilemma = id === 2 && state.status.activity2_dilemma;
   const lengthNote = id === 1 ? `<p class="assignment-length"><strong>${html($('#activity1LengthGuidance').textContent)}</strong></p>` : '';
@@ -932,33 +940,47 @@ function workspaceMarkup(id) {
       <textarea id="disclosureResponse2" rows="3" maxlength="6000">${html(activity.reflections[2])}</textarea><p class="small-note">This prefills Reflection 3 and can be revised there.</p>` : ''}
     <p class="small-note">${dilemma ? 'Optional brainstorming space. Your notes stay here while you switch tools.' : 'Draft saved in this browser session.'}</p>
   </section>`;
-  return `<div class="laptop${dilemma ? ' activity2-laptop' : ''}" id="workspaceShell${id}">
-    <div class="laptop-top"><span>Campus workspace</span><i aria-hidden="true"></i><span>${dilemma ? 'Academic Integrity Dilemma' : `Activity ${id} of 2`}</span></div>
+  return `<div class="laptop workspace-portal${dilemma ? ' activity2-laptop' : ''}" id="workspaceShell${id}">
+    <header class="desktop-window-bar portal-window-bar workspace-window-bar">
+      <span class="desktop-window-tab"><span class="portal-brand-mark" aria-hidden="true">M</span> Campus Portal</span>
+      <div class="workspace-help-slot"></div>
+    </header>
+    <div class="portal-address-bar">
+      <p class="desktop-file-path">campus.masul <span aria-hidden="true">›</span> assignments <span aria-hidden="true">›</span> Activity ${id}</p>
+      <span class="portal-simulation">Fictional portal</span>
+    </div>
     <div class="laptop-body">
-      <div class="workspace-tabs" role="tablist" aria-label="Laptop workspace">${tabs}</div>
-      <div class="laptop-screen">
-        ${dilemma ? '' : briefPanel + documentPanel}
-        <section id="panel-chat" data-activity-chat="${id}" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <h2>AI assistant</h2><p class="small-note" data-chat-ready>${id === 1 ? 'Your document is separate from this chat. Chat is optional in Activity 1.' : 'The assistant can see the assignment brief and Maya’s draft.'} Use your own wording and avoid identifying details.</p>
-          <div data-chat-unavailable hidden>
-            <p class="small-note">Live AI chat is unavailable right now. ${id === 2 ? 'An AI reply is required to continue.' : 'You can keep working in Document.'}</p>
-            ${id === 2 ? button('Check AI connection', 'checkActivity2Connection', 'button-secondary') : ''}
-          </div>
-          <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-chat-ready></div>
-          <form class="chat-compose" data-chat-form data-chat-ready>
-            <label class="sr-only" for="prompt${id}">Message to the AI assistant</label>
-            <textarea id="prompt${id}" data-chat-input rows="2" maxlength="4500" placeholder="Write a message…"></textarea>
-            <button type="submit" class="button-main" id="send${id}" data-chat-send>Send</button>
-          </form>
-          <p class="status-line" id="chatStatus${id}" data-chat-status role="status"></p>
-        </section>
-        ${dilemma ? briefPanel + documentPanel : ''}
-        <section id="panel-resources" role="tabpanel" aria-labelledby="tab-resources" tabindex="0" hidden>
-          <h2>Study resources</h2><p>Participant guidance from the Component 2 protocol.</p>
-          <details open><summary>Participant instructions</summary>${rules()}</details>
-          <details><summary>What the interaction record includes</summary><p>The activity and scenario, the AI tool used, prompts and replies in order, brief reflections, and your privacy confirmation.</p></details>
-          <details><summary>Participant information and privacy</summary>${button('Open participant information', 'workspaceStudyInfo', 'button-secondary')}</details>
-        </section>
+      <div class="workspace-sidebar">
+        <div class="portal-university"><span class="portal-brand-mark" aria-hidden="true">M</span><span><strong>MASUL</strong><small>Learning portal</small></span></div>
+        <div class="workspace-tabs" role="tablist" aria-label="Laptop workspace">${tabs}</div>
+      </div>
+      <div class="workspace-content">
+        <header class="workspace-heading">${heading}</header>
+        <div class="workspace-rail"></div>
+        <div class="laptop-screen">
+          ${dilemma ? '' : briefPanel + documentPanel}
+          <section id="panel-chat" data-activity-chat="${id}" role="tabpanel" aria-labelledby="tab-chat" hidden>
+            <h2>AI assistant</h2><p class="small-note" data-chat-ready>${id === 1 ? 'Your document is separate from this chat. Chat is optional in Activity 1.' : 'The assistant can see the assignment brief and Maya’s draft.'} Use your own wording and avoid identifying details.</p>
+            <div data-chat-unavailable hidden>
+              <p class="small-note">Live AI chat is unavailable right now. ${id === 2 ? 'An AI reply is required to continue.' : 'You can keep working in Document.'}</p>
+              ${id === 2 ? button('Check AI connection', 'checkActivity2Connection', 'button-secondary') : ''}
+            </div>
+            <div class="chat-history" id="chatHistory${id}" data-chat-history role="log" aria-label="Activity ${id} AI conversation" data-chat-ready></div>
+            <form class="chat-compose" data-chat-form data-chat-ready>
+              <label class="sr-only" for="prompt${id}">Message to the AI assistant</label>
+              <textarea id="prompt${id}" data-chat-input rows="2" maxlength="4500" placeholder="Write a message…"></textarea>
+              <button type="submit" class="button-main" id="send${id}" data-chat-send>Send</button>
+            </form>
+            <p class="status-line" id="chatStatus${id}" data-chat-status role="status"></p>
+          </section>
+          ${dilemma ? briefPanel + documentPanel : ''}
+          <section id="panel-resources" role="tabpanel" aria-labelledby="tab-resources" tabindex="0" hidden>
+            <h2>Study resources</h2><p>Participant guidance from the Component 2 protocol.</p>
+            <details open><summary>Participant instructions</summary>${rules()}</details>
+            <details><summary>What the interaction record includes</summary><p>The activity and scenario, the AI tool used, prompts and replies in order, brief reflections, and your privacy confirmation.</p></details>
+            <details><summary>Participant information and privacy</summary>${button('Open participant information', 'workspaceStudyInfo', 'button-secondary')}</details>
+          </section>
+        </div>
       </div>
     </div>
     <div class="laptop-footer">${dilemma ? button('Back to draft reveal', 'activity2WorkBack', 'button-secondary') : ''}
