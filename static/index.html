@@ -42,21 +42,21 @@
 </aside>
 <main id="top"><div id="story" class="story"></div></main>
 <footer class="game-footer"><span id="footerMode">MASUL · Synthetic demo</span><button type="button" id="researcherBtn" class="quiet-btn">Researcher</button></footer>
-<button id="activityChatButton" class="activity-chat-launcher" type="button" aria-haspopup="dialog" aria-controls="activityChatDialog" hidden>
-  <span aria-hidden="true">✦</span> Ask AI
+<button id="activityChatButton" class="activity-chat-launcher" type="button" aria-haspopup="dialog" aria-controls="activityChatDialog">
+  <span class="study-help-icon" aria-hidden="true">🤖</span> Study help
 </button>
 <dialog id="activityChatDialog" class="game-dialog activity-chat-dialog" aria-labelledby="activityChatTitle" aria-describedby="activityChatContext">
   <header class="activity-chat-heading">
-    <div><h2 id="activityChatTitle" tabindex="-1" autofocus>Ask AI</h2><p id="activityChatContext" class="small-note"></p></div>
-    <form method="dialog"><button class="button-secondary" aria-label="Close AI chat">Close</button></form>
+    <div><h2 id="activityChatTitle" tabindex="-1" autofocus>Study help</h2><p id="activityChatContext" class="small-note">Ask about the story, instructions or how to use the workspace. For assignment questions, use the workspace AI chat.</p></div>
+    <form method="dialog"><button class="button-secondary" aria-label="Close study help">Close</button></form>
   </header>
-  <p id="activityChatNotice" class="small-note" data-chat-ready></p>
-  <p class="small-note" data-chat-unavailable hidden>Live AI chat is unavailable right now.</p>
-  <div class="chat-history" data-chat-history role="log" aria-label="Activity AI conversation" tabindex="0" data-chat-ready></div>
-  <div data-chat-ready>
+  <p class="small-note">Messages are sent to OpenAI for a reply. Leave out personal details. This chat stays outside your MASUL research record.</p>
+  <p class="small-note" data-chat-unavailable hidden>Live replies are offline. For navigation, you can use the story guide (?) at the top.</p>
+  <div class="chat-history" data-chat-history role="log" aria-label="Study help conversation" tabindex="0"></div>
+  <div>
     <form class="chat-compose" data-chat-form>
-      <label class="sr-only" for="activityChatInput">Message to the AI assistant</label>
-      <textarea id="activityChatInput" data-chat-input rows="2" maxlength="4500" placeholder="Ask about this activity…" required></textarea>
+      <label class="sr-only" for="activityChatInput">Message to the study helper</label>
+      <textarea id="activityChatInput" data-chat-input rows="2" maxlength="4500" placeholder="Ask a general study question…" required></textarea>
       <button type="submit" class="button-main" data-chat-send>Send</button>
     </form>
     <p class="status-line" data-chat-status role="status"></p>
@@ -87,7 +87,7 @@
   <p>If you choose to submit, the study records a random session code, the two scenarios, your academic starting choices, de-identified academic AI prompts and replies, fictional responses including your Activity 1 document, reflections and privacy confirmations. Story choices, conversations before the activities and audio controls stay outside that record.</p>
   <p>The submitted record includes workspace switches and word counts at writing checkpoints. Optional Activity 1 draft snapshots require approval in the project settings and your separate consent.</p>
   <p data-activity2-record-notice hidden>The synthetic demo also records the de-identified Activity 2 library conversation and any deliberate switch to the AI chat tab. These records are linked to your random session code.</p>
-  <p data-chat-ready hidden>Academic AI messages and earlier story chats with Maya are sent to OpenAI. Maya’s earlier conversations are kept in page memory. The final Activity 2 conversation uses scripted replies. Use fictional content only.</p>
+  <p data-chat-ready hidden>Academic AI messages, optional Study help messages and earlier story chats with Maya are sent to OpenAI. Study help and Maya’s earlier conversations are kept in page memory and excluded from the MASUL research record. The final Activity 2 conversation uses scripted replies. Use fictional content only.</p>
   <p>This prototype is for synthetic testing unless the research team has approved the interface, processing and storage.</p>
   <form method="dialog"><button class="button-main">Done</button></form>
 </dialog>

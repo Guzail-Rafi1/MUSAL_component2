@@ -83,7 +83,7 @@ const MAYA_GUIDE = {
   ENDING_LIBRARY: 'Open the fictional assignment portal when you’re ready.',
   ENDING_PORTAL: 'Drag and drop your saved report into the dashed box.',
   ENDING_SUCCESS: 'Continue to see your session results.',
-  COMPLETE: 'Review your session results and privacy confirmations before saving your research responses.',
+  COMPLETE: 'Select Finish & Exit to review consent and decide whether to save your responses.',
   LEFT: 'Tap Return to start if you want to begin again.'
 };
 

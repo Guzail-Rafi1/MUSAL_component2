@@ -48,7 +48,7 @@ OPENAI_MODEL = 'gpt-4.1-mini'
 DEMO_PASSWORD = os.environ.get('MASUL_DEMO_PASSWORD', '')
 DEMO_COOKIE = 'masul_demo_access'
 DEMO_ACCESS_SECONDS = 24 * 60 * 60
-CHAT_ROUTES = ('/api/maya', '/api/ai')
+CHAT_ROUTES = ('/api/maya', '/api/ai', '/api/help')
 PUBLIC_CHAT_PER_HOUR = 100
 PUBLIC_CHAT_ATTEMPTS = deque()
 PUBLIC_REQUEST_LOCK = threading.Lock()
@@ -62,7 +62,7 @@ GOOGLE_SHEETS_SECRET = os.environ.get('MASUL_GOOGLE_SHEETS_SECRET', '')
 GOOGLE_SHEETS_FLAG = os.environ.get('MASUL_GOOGLE_SHEETS_ENABLED', '').strip()
 GOOGLE_SHEETS_CONFIGURED = bool(GOOGLE_SHEETS_WEBHOOK_URL and len(GOOGLE_SHEETS_SECRET) >= 24 and GOOGLE_SHEETS_ID)
 GOOGLE_SHEETS_ENABLED = GOOGLE_SHEETS_FLAG == '1' or (GOOGLE_SHEETS_FLAG == '' and GOOGLE_SHEETS_CONFIGURED)
-PROTOCOL_VERSION = 'component2-protocol-v1.0-interface-adaptation-handout-v2-pending-pi-review'
+PROTOCOL_VERSION = 'component2-protocol-v1.0-interface-adaptation-handout-v3-pending-pi-review'
 DB_PATH = (DATA_DIR or ROOT / '.tmp') / 'masul_component2_demo.sqlite3'
 DEMO_XLSX = ((DATA_DIR / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx') if DATA_DIR else
              (ROOT / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx'))
@@ -79,36 +79,38 @@ ACTIVITY_ONE_QUESTION = 'How can students use generative AI responsibly to suppo
 
 # Shared by the workspace and the Activity 2 assistant.
 ACTIVITY_TWO_HANDOUT = {
-    'assignment': (
-        'A university is considering giving students access to an AI tutor in an introductory course. Compare two ways to use it: '
-        'giving students worked examples before they start a problem and giving them feedback after they make their own attempt. '
-        'Explain how the university could tell whether either approach improves learning beyond the immediate task. Weigh the evidence, '
-        'discuss a limitation, and recommend how the university should run the pilot.'
-    ),
+    'assignment': ACTIVITY_ONE_QUESTION,
     'sections': [
-        {'heading': 'Recommendation', 'text': (
-            'The university should pilot an AI tutor that gives feedback after a student makes a first attempt. Both worked examples and '
-            'feedback can make a difficult task easier to begin. The order changes what the student has to do. An example gives the student '
-            'a route to follow, while feedback on a first attempt gives them something specific to reconsider.'
+        {'heading': 'Support during a first attempt', 'text': (
+            'Generative AI can make a difficult task more approachable by giving students a starting point, a hint, or a different example. '
+            'The learning value depends on which decisions the student still has to make. A worked example can show a beginner how the '
+            'parts of an unfamiliar problem fit together. A student who already understands the basics may learn more by trying first and '
+            'asking for feedback on the step that caused trouble. The same kind of help can therefore serve different purposes for different students.'
         )},
-        {'heading': 'Evidence for the pilot', 'text': (
+        {'heading': 'Feedback and independent reasoning', 'text': (
+            'In a short report, for example, a student might explain their main argument and ask the AI where a reader could lose track of it. '
+            'The reply might identify a missing link between a claim and its evidence. The student can then decide whether to find a source, '
+            'narrow the claim, or explain the link more clearly. A polished version from the AI may also read more smoothly. Whether that '
+            'improvement belongs to the student’s learning depends on whether they can explain what changed and reproduce the reasoning on another task.'
+        )},
+        {'heading': 'What the evidence suggests', 'text': (
             'Hale and Noor (2023) reported greater engagement and higher assignment marks among students who chose to use automated feedback. '
-            'Self-selection matters because students who seek feedback may already work differently. Merrin and Vale (2024) compared two '
-            'classes that used worked examples before a practice task or feedback after attempting it. At the end of the same class, the '
-            'feedback group performed better on a similar problem. The result suggests that feedback after an attempt produces more durable '
-            'learning, although the two classes had different instructors.'
+            'Students who seek feedback may already work differently from students who do not. Merrin and Vale (2024) compared two classes '
+            'that saw either a worked example before practising or feedback after making an attempt. The feedback class performed better on '
+            'a similar problem that afternoon. Together the studies suggest that feedback after an attempt builds more durable understanding, '
+            'although the second study used different instructors and the follow-up task was closely related to the practice task.'
         )},
-        {'heading': 'How to measure learning', 'text': (
-            'For the pilot, each group should get the same amount of practice. One group would see a worked example first, while the other '
-            'would submit an initial attempt before receiving feedback. The university could compare how quickly students reach a solution, '
-            'then give both groups an unfamiliar problem a week later without the tutor. Time to finish is useful for planning lessons. '
-            'The later task gives the university another way to assess whether students can apply what they learned.'
+        {'heading': 'Using AI across a task', 'text': (
+            'A useful routine would let the amount of help change as the student learns. A student might start by writing what they know, use '
+            'an AI explanation to address a gap, and then try an unfamiliar example with the chat closed. If they need help right at the start, '
+            'they might study an example and explain why each step works before trying a different problem. The finished report can show how '
+            'well students communicate their ideas. A later task without AI can give a separate indication of what they can do independently.'
         )},
-        {'heading': 'Support during the pilot', 'text': (
-            'Students who are stuck early may benefit from a worked example, so the tutor could offer one after the student explains '
-            'where they got stuck. Tutors could review a sample of AI feedback for inaccurate explanations and collect anonymous comments '
-            'about whether students found the feedback understandable. If the feedback group performs better on the later problem, the '
-            'university would have a reason to try the approach in another course.'
+        {'heading': 'Limits and responsibility', 'text': (
+            'AI assistance can differ in accuracy and usefulness depending on the subject, the prompt, and the student’s background. A model '
+            'may offer a fluent explanation with a source that is difficult to trace. The student should be able to distinguish which claims '
+            'came from a source, which came from the assistant, and which are their own interpretation. How they acknowledge assistance will '
+            'also depend on the assignment instructions. The aim is to keep students making the decisions that the task is designed to develop.'
         )},
     ],
     'references': [
@@ -677,7 +679,7 @@ def normalise_payload(body):
     return output
 
 
-def model_history(history, budget):
+def model_history(history, budget, *, screen_identifiers=False):
     """Keep a bounded, de-identified message window, with no client system messages."""
     if not isinstance(history, list):
         return []
@@ -685,7 +687,9 @@ def model_history(history, budget):
     for item in reversed(history[-16:]):
         if not isinstance(item, dict) or item.get('role') not in ('user', 'assistant'):
             continue
-        text = clean_text(item.get('content'), min(3500, budget)).strip()
+        limit = min(3500, budget)
+        text = (redact_text(item.get('content'), limit)[0] if screen_identifiers
+                else clean_text(item.get('content'), limit)).strip()
         if text:
             messages.append({'role': item['role'], 'content': text})
             budget -= len(text)
@@ -755,6 +759,19 @@ def academic_reply(prompt, history=None, activity_id=1):
     messages.extend(model_history(history, max(1000, 6800 - len(prompt))))
     messages.append({'role': 'user', 'content': request})
     return chat_reply(messages, tokens=380, temperature=0.45)
+
+
+def study_help_reply(message, history):
+    system = ('You are the optional study helper in Between the Lines, a non-assessed fictional study. '
+              'Give brief, neutral answers to general questions and clarify terms or how to navigate. '
+              'The workspace has separate assignment, writing, AI and resource tabs. Activity 2 requires one exchange '
+              'in its workspace AI assistant before continuing to Maya. Each activity ends with four reflection questions. '
+              'This study helper is optional. Do not suggest a decision, write assignments or reflections for the student, '
+              'ask for personal information, or invent study rules. Refer to the on-screen instructions for details.')
+    messages = [{'role': 'system', 'content': system}, *model_history(history, 4000, screen_identifiers=True),
+                {'role': 'user', 'content': message}]
+    answer, _ = chat_reply(messages, tokens=240, temperature=0.35)
+    return redact_text(answer, 3000)[0].strip()
 
 
 def maya_reply(scene, message, history):
@@ -1063,6 +1080,17 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError('Empty reply')
             except (OSError, ValueError, AttributeError, TypeError):
                 return self.send_json(503, {'error': 'Maya’s chat is unavailable right now. You can retry or continue the story.'})
+            return self.send_json(200, {'text': reply, 'accepted_message': message})
+        if route == '/api/help':
+            message, _ = redact_text(body.get('message'), 4500)
+            if set(body) != {'message', 'history'} or not isinstance(body['message'], str) or not message.strip():
+                return self.send_json(400, {'error': 'A study help message is required.'})
+            try:
+                reply = study_help_reply(message, body['history'])
+                if not reply:
+                    raise ValueError('Empty reply')
+            except (OSError, ValueError, AttributeError, TypeError):
+                return self.send_json(503, {'error': 'Study help is unavailable right now. You can retry or continue.'})
             return self.send_json(200, {'text': reply, 'accepted_message': message})
         if route == '/api/ai':
             prompt, count = redact_text(body.get('prompt'), 4500)

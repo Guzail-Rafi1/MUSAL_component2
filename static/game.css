@@ -331,7 +331,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
   color: #7453b0; background: currentColor; box-shadow: 0 .3rem, 0 .6rem;
 }
 .workspace-report details { margin-top: .6rem; color: #e6daef; font-size: .88rem; }
-.workspace-report summary, .ending-research summary { cursor: pointer; }
+.workspace-report summary { cursor: pointer; }
 .workspace-report summary { min-height: 2rem; padding-block: .34rem; }
 .portal-report-preview {
   max-height: 10rem; overflow: auto; padding: .6rem; margin: .25rem 0 0; border-radius: .42rem;
@@ -528,12 +528,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .receipt-file, .receipt-file:hover { cursor: default; background: #233c41; border-color: #91c9ab78; }
 .receipt-file-check { margin-inline-start: auto; color: #b9f5ce; font-weight: 800; }
 .desktop-dock-label { color: var(--subdued); font-size: .83rem; }
-.ending-research { margin-top: .7rem; }
-.ending-research details { border: 1px solid #c29de76b; border-radius: .75rem; background: #322244; }
-.ending-research summary { padding: .75rem .85rem; font-weight: 750; }
-.ending-research-content { padding: 0 .85rem .85rem; }
-.ending-research .status-line { margin: .65rem 0 0; color: #e6d6f4; font-size: .86rem; }
-.ending-research .status-line:empty { display: none; }
 .ending-finish { display: flex; justify-content: flex-end; margin-top: .75rem; }
 @media (min-width: 801px) {
   .results-desktop .desktop-windows { padding-block: .8rem .5rem; }
@@ -600,6 +594,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 }
 .game-dialog::backdrop { background: #0d081acc; backdrop-filter: blur(5px); }
 .game-dialog h2 { font-size: clamp(1.6rem, 4vw, 2.35rem); margin: 0 0 .6rem; }
+.final-consent { width: min(36rem, calc(100vw - 1.25rem)); }
+.final-consent-heading { display: flex; align-items: start; justify-content: space-between; gap: .65rem; }
+.final-consent-heading > button { flex: none; min-height: 2.3rem; padding: .32rem .7rem; }
+.final-consent-checks { min-width: 0; margin: 0 0 .9rem; border: 0; padding: 0; }
+.final-consent .status-line { margin: .65rem 0 0; color: #e6d6f4; font-size: .86rem; }
+.final-consent .status-line:empty { display: none; }
+@media (max-width: 480px) {
+  .final-consent .action-row > button { width: 100%; }
+}
 .activity1-help-button {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
   min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid #ceb0f36b; border-radius: 999px;
@@ -629,6 +632,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
   background: #d8afff; color: #27143d; box-shadow: 0 5px 24px #10081880; font-weight: 760;
 }
 .activity-chat-launcher:hover { background: #edd1ff; }
+.study-help-icon { font-size: 1.15em; line-height: 1; }
 .activity-chat-dialog {
   position: fixed; inset: auto clamp(.8rem, 2vw, 1.8rem) 1rem auto; margin: 0;
   width: min(28rem, calc(100vw - 1.6rem)); max-height: min(36rem, calc(100dvh - 2rem));
@@ -653,11 +657,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .activity-chat-dialog .chat-compose textarea { min-height: 3rem; background: #1b132a; border-color: #bb9cdb80; }
 .activity-chat-dialog .status-line { color: #ead6ff; margin-top: .4rem; }
 .activity-chat-dialog .status-line:empty { display: none; }
+@media (min-width: 1060px) {
+  .game-footer { padding-inline-end: calc(clamp(.8rem, 2vw, 1.8rem) + 10.5rem); }
+}
 @media (max-width: 1059px) {
   .activity1-help-button { position: fixed; right: .8rem; bottom: max(.75rem, env(safe-area-inset-bottom)); z-index: 31; }
   #A1_WORK .screen-content { padding-bottom: 4.45rem; }
   .activity-chat-launcher { inset-inline: .8rem auto; }
-  .has-activity-chat #story { padding-block-end: max(3.6rem, calc(env(safe-area-inset-bottom) + 2.75rem)); }
+  #story { padding-block-end: max(3.6rem, calc(env(safe-area-inset-bottom) + 2.75rem)); }
 }
 @media (max-width: 580px) {
   .activity-chat-dialog { inset: auto .5rem max(.5rem, env(safe-area-inset-bottom)); width: auto; }
