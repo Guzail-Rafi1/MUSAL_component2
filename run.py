@@ -24,7 +24,7 @@ from research_export import build_study_workbook, build_workbook
 from research_privacy import redact_text
 from research_store import (
     ACTIVITY2_REQUIRED_CHAT_CLIENT_VERSION, ADAPTIVE_DIALOGUE_CLIENTS, ADAPTIVE_DIALOGUE_CLIENT_VERSION,
-    DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, DILEMMA_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENTS,
+    CLARIFYING_DIALOGUE_CLIENT_VERSION, DIALOGUE_CLIENTS, DIALOGUE_CLIENT_VERSION, DILEMMA_CLIENT_VERSION, DIRECT_DIALOGUE_CLIENTS,
     DIRECT_DIALOGUE_CLIENT_VERSION, FOLLOWUP_DIALOGUE_CLIENT_VERSION,
     FIXED_DIALOGUE_CLIENT_VERSION, GUIDED_CLIENT_VERSION, INVESTIGATION_CLIENT_VERSION,
     LIVE_CLIENT_VERSION, REQUIRED_LIVE_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENT_VERSION, SCRIPTED_DIALOGUE_CLIENTS,
@@ -184,6 +184,10 @@ ACTIVITY2_FIXED_DIALOGUE = {
     **ACTIVITY2_DILEMMA,
     'disclosure': 'Would you tell the lecturer that AI was used? Please explain your answer.',
 }
+ACTIVITY2_CLARIFYING_DIALOGUE = {
+    **ACTIVITY2_DILEMMA,
+    'disclosure': 'Would you tell the lecturer that AI was used?',
+}
 ACTIVITY2_PROMPTS = {
     DIALOGUE_CLIENT_VERSION: ACTIVITY2_DIALOGUE,
     INVESTIGATION_CLIENT_VERSION: ACTIVITY2_INVESTIGATION,
@@ -195,6 +199,7 @@ ACTIVITY2_PROMPTS = {
     SCRIPTED_DIALOGUE_CLIENT_VERSION: ACTIVITY2_DILEMMA,
     TRACKED_CLIENT_VERSION: ACTIVITY2_DILEMMA,
     FIXED_DIALOGUE_CLIENT_VERSION: ACTIVITY2_FIXED_DIALOGUE,
+    CLARIFYING_DIALOGUE_CLIENT_VERSION: ACTIVITY2_CLARIFYING_DIALOGUE,
 }
 ACTIVITY2_MAX_REPLIES = 8
 ACTIVITY2_DILEMMA_REPLIES = 2
@@ -337,12 +342,12 @@ def is_permission_question(answer, client_version):
     )
 
 
-def dialogue_evidence(answer, candidates, answers):
+def dialogue_evidence(answer, candidates, answers, *, single_stage=False):
     """Keep the participant's exact message for each answer it supplies."""
     stage = next_dialogue_stage(answers)
     if not isinstance(candidates, dict) or stage is None or question_only(answer):
         return {}
-    allowed = ('advice',) if stage == 'advice' else ('disclosure', 'disclosure_reason')
+    allowed = (stage,) if single_stage or stage == 'advice' else ('disclosure', 'disclosure_reason')
     evidence = {field: answer for field in allowed if candidates.get(field) == answer}
     if 'disclosure' not in evidence and 'disclosure' not in answers:
         evidence.pop('disclosure_reason', None)
@@ -351,6 +356,10 @@ def dialogue_evidence(answer, candidates, answers):
 
 def adaptive_next_prompt(stage_before, answers, answer, reply, client_version):
     stage = next_dialogue_stage(answers)
+    if client_version == CLARIFYING_DIALOGUE_CLIENT_VERSION:
+        if stage is None:
+            return 'Thanks for talking it through with me.'
+        return '' if reply else activity2_question(stage, answers)
     if client_version in SCRIPTED_DIALOGUE_CLIENTS:
         if stage is None:
             return 'Thanks for talking it through with me.'
@@ -425,7 +434,8 @@ def adaptive_dialogue_history(session, conversation, entries, client_version):
         stage = next_dialogue_stage(answers)
         exchange = verified_dialogue_exchange(session, conversation, client_version, step, entry)
         evidence = exchange['evidence']
-        if stage is None or evidence != dialogue_evidence(exchange['answer'], evidence, answers):
+        if stage is None or evidence != dialogue_evidence(
+                exchange['answer'], evidence, answers, single_stage=client_version == CLARIFYING_DIALOGUE_CLIENT_VERSION):
             raise ValueError('An Activity 2 answer does not match the current question.')
         answers.update(evidence)
         exchange['stage'] = stage
@@ -489,7 +499,8 @@ def normalise_activity2_dialogue(session, activity, entries, client_version, tim
             decisions = {stage: answer} if step <= 3 else {}
         turn_id = append_turn('student', answer, stage, 'participant', exchange['sent_at'], redactions=exchange['answer_redactions'])
         if reply or client_version not in (*DIRECT_DIALOGUE_CLIENTS, FIXED_DIALOGUE_CLIENT_VERSION):
-            append_turn('character', reply, stage, 'live' if reply else 'unavailable', exchange['reply_at'],
+            reply_stage = following_stage if client_version == CLARIFYING_DIALOGUE_CLIENT_VERSION else stage
+            append_turn('character', reply, reply_stage, 'live' if reply else 'unavailable', exchange['reply_at'],
                         exchange['model'], exchange['reply_redactions'])
         if next_prompt:
             append_turn('character', next_prompt, following_stage, 'scenario_prompt', exchange['reply_at'])
@@ -702,7 +713,7 @@ def openai_configured():
     return not APPROVED and bool(OPENAI_API_KEY)
 
 
-def chat_reply(messages, tokens, temperature):
+def chat_reply(messages, tokens, temperature, *, timeout=45):
     if not openai_configured():
         raise ValueError('OpenAI requires a configured synthetic demo.')
     payload = {'model': OPENAI_MODEL, 'messages': messages, 'max_completion_tokens': tokens,
@@ -712,7 +723,7 @@ def chat_reply(messages, tokens, temperature):
         headers={'Authorization': f'Bearer {OPENAI_API_KEY}', 'Content-Type': 'application/json'}, method='POST'
     )
     try:
-        with urllib.request.urlopen(request, timeout=45) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             result = json.load(response)
     except HTTPError as error:
         print(f'OpenAI demo request failed (HTTP {error.code}).', flush=True)
@@ -763,7 +774,12 @@ def academic_reply(prompt, history=None, activity_id=1):
 
 def study_help_reply(message, history):
     system = ('You are the optional study helper in Between the Lines, a non-assessed fictional study. '
-              'Give brief, neutral answers to general questions and clarify terms or how to navigate. '
+              'Give brief, neutral answers to general questions and explain how to navigate. '
+              'For requests about assignment content, including understanding the task, brainstorming, planning, writing, '
+              'editing, checking an answer, or answering a reflection, reply only with: '
+              '"Please use the AI chat in your assignment workspace for help with that." '
+              'Apply this to both direct requests and follow-ups about the assignment. '
+              'Do not provide any assignment guidance or ask for assignment details in this chat. '
               'The workspace has separate assignment, writing, AI and resource tabs. Activity 2 requires one exchange '
               'in its workspace AI assistant before continuing to Maya. Each activity ends with four reflection questions. '
               'This study helper is optional. Do not suggest a decision, write assignments or reflections for the student, '
@@ -830,6 +846,51 @@ def classify_activity2_message(answer, answers):
     if choice:
         return {'disclosure_reason': answer} if reason or unsure else {}
     return {'disclosure_reason': answer} if reason else {}
+
+
+def activity2_question(stage, answers):
+    if stage == 'disclosure_reason':
+        return disclosure_reason_question(answers['disclosure'])
+    return ACTIVITY2_WRITTEN_QUESTIONS[stage]
+
+
+def activity2_current_answer(answer, answers, stage):
+    if question_only(answer):
+        return {}
+    if stage in classify_activity2_message(answer, answers):
+        return {stage: answer}
+    if stage == 'disclosure':
+        return {}
+    words = set(re.findall(r"[^\W\d_]{2,}", answer.casefold()))
+    filler = {'yes', 'yeah', 'yep', 'no', 'nop', 'nope', 'nah', 'ok', 'okay', 'hello', 'hi', 'test',
+              'because', 'since', 'and', 'but'}
+    return {stage: answer} if len(words) >= 2 and words - filler else {}
+
+
+def activity2_maya_question(question, *, clarify):
+    # Only the fictional question goes to OpenAI. Student replies stay in MASUL.
+    if not openai_configured() or not PUBLIC_CHAT_SLOTS.acquire(blocking=False):
+        return '', '', 0
+    try:
+        if not public_budget_available(PUBLIC_CHAT_ATTEMPTS, PUBLIC_CHAT_PER_HOUR):
+            return '', '', 0
+        direction = ('Rephrase the question in simpler words, keeping exactly the same meaning.' if clarify
+                     else 'Ask the question verbatim. You may put a brief neutral acknowledgement before it.')
+        messages = [
+            {'role': 'system', 'content': 'You are Maya, the student’s classmate in a fictional study. '
+                                         'Ask one short, neutral question. Do not suggest any answer, '
+                                         'add an example or a new topic, or make any assumption about the student. '
+                                         + direction},
+            {'role': 'user', 'content': question},
+        ]
+        reply, model = chat_reply(messages, tokens=80, temperature=0.3, timeout=10)
+        reply, redactions = dialogue_text(reply, 800)
+        expected_ending = '?' if clarify else question
+        return (reply, model, redactions) if reply.endswith(expected_ending) and reply.count('?') == 1 else ('', '', 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return '', '', 0
+    finally:
+        PUBLIC_CHAT_SLOTS.release()
 
 
 def authorised(headers):
@@ -991,7 +1052,9 @@ class Handler(SimpleHTTPRequestHandler):
         if stage is None:
             return self.send_json(400, {'error': 'Maya’s questions have been answered.'})
         reply, reply_count, model = '', 0, ''
-        if written and version not in SCRIPTED_DIALOGUE_CLIENTS:
+        if version == CLARIFYING_DIALOGUE_CLIENT_VERSION:
+            evidence = activity2_current_answer(answer, answers, stage)
+        elif written and version not in SCRIPTED_DIALOGUE_CLIENTS:
             choice = DISCLOSURE_START.match(answer)
             if question_only(answer) or (stage == 'disclosure_reason' and choice and not answer[choice.end():].strip(' .!')):
                 return self.send_json(400, {'error': 'Write your answer to the question shown above.'})
@@ -999,6 +1062,11 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             evidence = classify_activity2_message(answer, answers)
         answers.update(evidence)
+        if version == CLARIFYING_DIALOGUE_CLIENT_VERSION:
+            next_stage = next_dialogue_stage(answers)
+            if next_stage is not None:
+                reply, model, reply_count = activity2_maya_question(
+                    activity2_question(next_stage, answers), clarify=next_stage == stage)
         proof = sign_dialogue_exchange(session, conversation, version, len(exchanges) + 1, answer,
                                        [answer_count, reply_count, sorted(evidence.items())], reply, model)
         return self.send_json(200, {'answer': answer, 'reply': reply, 'model': model, 'proof': proof,
@@ -1017,7 +1085,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(400, {'error': 'Invalid request.'})
         if route == '/api/submit' and not has_demo_access(self.headers):
             # The current client requires a verified Activity 2 exchange and both completed activities.
-            if body.get('client_version') != FIXED_DIALOGUE_CLIENT_VERSION:
+            if body.get('client_version') not in (FIXED_DIALOGUE_CLIENT_VERSION, CLARIFYING_DIALOGUE_CLIENT_VERSION):
                 return self.send_json(403, {'error': 'Use the current MASUL version to save these responses.'})
             if body.get('final_privacy_confirmed') is not True:
                 return self.send_json(400, {'error': 'Complete the final privacy confirmations before saving.'})
@@ -1121,6 +1189,8 @@ class Handler(SimpleHTTPRequestHandler):
         if route == '/api/submit':
             if body.get('client_version') not in LIVE_CLIENTS:
                 return self.send_json(400, {'error': 'Refresh and begin the current study before submitting.'})
+            if body['client_version'] == CLARIFYING_DIALOGUE_CLIENT_VERSION and body.get('final_privacy_confirmed') is not True:
+                return self.send_json(400, {'error': 'Complete the final privacy confirmations before saving.'})
             try:
                 payload = normalise_payload(body)
                 # A previously saved session can still retry its Sheets sync.

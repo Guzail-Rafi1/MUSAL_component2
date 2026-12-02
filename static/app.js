@@ -11,7 +11,7 @@ const IDENTIFIER = /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?:\b(?:student\s*
 const TABS = {brief: 'Assignment', document: 'Document', chat: 'AI chat', resources: 'Resources'};
 const PROGRESS = ['Start', 'Morning', 'On the way', 'The library', 'Activity 1', 'Reflection 1', 'Maya’s draft', 'Activity 2', 'Reflection 2', 'Final submission', 'Finished'];
 const CLIENT_VERSION = 'story-client-v5';
-const ACTIVITY2_DIALOGUE_CLIENT_VERSION = 'story-client-v15';
+const ACTIVITY2_DIALOGUE_CLIENT_VERSION = 'story-client-v16';
 const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6};
 const STORY_DUE_MINUTE = 23 * 60 + 59;
 const WORKSPACE_REPORT_DRAG = 'application/x-masul-workspace-report';
@@ -39,8 +39,8 @@ function newActivity(id) {
 
 const state = {
   sessionCode: randomId(), consent: false, activities: [newActivity(1), newActivity(2)],
-  status: {demo_access: false}, submitted: false, submitting: false, draftSnapshots: false,
-  fictionalSubmitted: false, researchSaveAttempted: false, notices: new Set(), maya: [], studyHelp: newChat()
+  status: {demo_access: false}, draftSnapshots: false, researchSave: null,
+  fictionalSubmitted: false, notices: new Set(), maya: [], studyHelp: newChat()
 };
 let current = null;
 let screenScope = null;
@@ -213,7 +213,10 @@ function renderBody(scene) {
     case 'complete':
       return submissionPortalMarkup(scene.title, true);
     case 'left':
-      return `<p class="lead">${html(state.exitSummary)}</p>${button('Return to start', 'restartStory')}`;
+      return `<p id="exitSummary" class="lead" role="status">${html(state.exitSummary)}</p>
+        <div class="action-row">${button('Return to start', 'restartStory')}
+          ${state.researchSave ? button('Retry research save', 'retryResearchSave', 'button-secondary') : ''}
+        </div>`;
     default:
       return `${scene.copy ? `<p class="lead">${html(scene.copy)}</p>` : ''}${choices(scene)}`;
   }
@@ -690,6 +693,7 @@ function mountScene(id, {focus = true} = {}) {
     setupFinalConsent(root);
   }
   $('#restartStory', root)?.addEventListener('click', () => location.reload());
+  $('#retryResearchSave', root)?.addEventListener('click', saveResearchInBackground);
   if (assignmentGuide && !state.notices.has(id)) {
     state.notices.add(id);
     openGuide(id, false);
@@ -828,12 +832,15 @@ function setupActivity2Dialogue(root, signal) {
     else mountScene('A2_WORK');
   });
   $('#acceptActivity2Dialogue', root).addEventListener('click', () => {
-    if (activity.dialoguePending || activity.dialogue.length < state.status.activity2_dilemma.max_replies) return;
-    activity.task_response = activity.task_response.trim() || activity.dialogue[0].answer;
+    if (activity.dialoguePending || !dialogueAnswer(activity, 'disclosure_reason')) return;
+    activity.task_response = activity.task_response.trim() || dialogueAnswer(activity, 'advice');
     mountScene('A2_REFLECTION');
   });
   renderActivity2Dialogue(activity, root);
 }
+
+const dialogueAnswer = (activity, stage) => activity.dialogue.find(({evidence}) => evidence?.[stage])?.evidence[stage];
+const dialogueRecords = (activity) => activity.dialogue.map(({next_prompt, ...exchange}) => exchange);
 
 function renderActivity2Dialogue(activity, root, pending = '') {
   const log = $('#activity2DialogueLog', root);
@@ -847,8 +854,8 @@ function renderActivity2Dialogue(activity, root, pending = '') {
   if (pending) messages.push(activity2Bubble('You', pending));
   log.innerHTML = messages.join('');
   if (activity.dialogue.length || pending) log.scrollTop = log.scrollHeight;
-  const complete = activity.dialogue.length >= prompts.max_replies;
-  const disclosure = activity.dialogue.length > 0;
+  const complete = Boolean(dialogueAnswer(activity, 'disclosure_reason'));
+  const disclosure = Boolean(dialogueAnswer(activity, 'advice'));
   $('.scene-chapter', root).textContent = `Activity 2 · ${disclosure ? 5 : 4} of 6`;
   if (disclosure) $('#sceneTitle', root).textContent = 'Disclosure and reasoning';
   $('#activity2DialogueForm', root).hidden = complete;
@@ -874,7 +881,7 @@ async function sendActivity2Dialogue(activity, root, signal) {
     const response = await fetch('/api/activity2/maya', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
       body: JSON.stringify({session_code: state.sessionCode, conversation_id: activity.conversation_id,
-        client_version: ACTIVITY2_DIALOGUE_CLIENT_VERSION, answer, step: activity.dialogue.length + 1})
+        client_version: ACTIVITY2_DIALOGUE_CLIENT_VERSION, answer, history: dialogueRecords(activity)})
     });
     const result = await response.json();
     if (signal.aborted) return;
@@ -943,7 +950,6 @@ function workspaceMarkup(id, heading) {
   return `<div class="laptop workspace-portal${dilemma ? ' activity2-laptop' : ''}" id="workspaceShell${id}">
     <header class="desktop-window-bar portal-window-bar workspace-window-bar">
       <span class="desktop-window-tab"><span class="portal-brand-mark" aria-hidden="true">M</span> Campus Portal</span>
-      <div class="workspace-help-slot"></div>
     </header>
     <div class="portal-address-bar">
       <p class="desktop-file-path">campus.masul <span aria-hidden="true">›</span> assignments <span aria-hidden="true">›</span> Activity ${id}</p>
@@ -985,7 +991,12 @@ function workspaceMarkup(id, heading) {
     </div>
     <div class="laptop-footer">${dilemma ? button('Back to draft reveal', 'activity2WorkBack', 'button-secondary') : ''}
       ${id === 2 ? '<p id="activity2ChatRequirement" role="status" hidden>Send a message in the AI assistant tab and wait for a reply to continue.</p>' : ''}
-      <p id="workspaceStatus${id}" role="status"></p>${button(dilemma ? 'Continue to Maya →' : 'Continue to reflection', `acceptAnswer${id}`)}</div>
+      <p id="workspaceStatus${id}" role="status"></p>
+      <div class="workspace-footer-actions">
+        ${button(dilemma ? 'Continue to Maya →' : 'Continue to reflection', `acceptAnswer${id}`)}
+        <div class="workspace-help-slot"></div>
+      </div>
+    </div>
   </div>${dilemma ? activity2AssistantHelpMarkup() : ''}`;
 }
 
@@ -1315,7 +1326,7 @@ function approvedResearchPayload() {
       workspace_actions: activity.workspaceActions,
       ...(activity.id === 2 && state.status.activity2_dilemma ? {
         dialogue_timing: {intro_at: activity.dialogueIntroAt, advice_at: activity.dialogueAdviceAt},
-        dialogue: activity.dialogue.map(({next_prompt, ...exchange}) => exchange)
+        dialogue: dialogueRecords(activity)
       } : {}),
       task_response: {text: activity.task_response, redaction_count: 0}, reflections: activity.reflections, selfcheck: activity.selfcheck
     }))
@@ -1331,75 +1342,66 @@ function setupFinalConsent(root) {
     requestExit();
   });
   $('#submitRecord', dialog).addEventListener('click', () => submitRecord(dialog));
-  dialog.addEventListener('cancel', (event) => {
-    if (state.submitting) event.preventDefault();
-  });
 }
 
-async function submitRecord(dialog) {
-  if (state.submitting || state.submitted) return;
+function submitRecord(dialog) {
+  if (state.researchSave) return;
   const status = $('#submitStatus', dialog);
   const confirmations = $('#finalPrivacyChecks', dialog);
   if (confirmations.querySelector('input:not(:checked)')) {
     status.textContent = 'Complete the three privacy confirmations to save your research responses.';
     return;
   }
-  const submit = $('#submitRecord', dialog);
-  const close = $('#closeFinalConsent', dialog);
-  const leave = $('#leaveFinalConsent', dialog);
-  submit.disabled = close.disabled = leave.disabled = confirmations.disabled = true;
-  const back = $('#backReflection', dialog);
-  back.hidden = true;
-  state.submitting = true;
+  const body = JSON.stringify({...approvedResearchPayload(), final_privacy_confirmed: true});
+  state.researchSave = {
+    body, sessionCode: state.sessionCode, sheetsEnabled: state.status.google_sheets_sync_enabled,
+    keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024, pending: false
+  };
+  dialog.close();
+  leaveStudy();
+  saveResearchInBackground();
+}
+
+async function saveResearchInBackground() {
+  const save = state.researchSave;
+  if (!save?.body || save.pending) return;
+  const status = $('#exitSummary');
+  const retry = $('#retryResearchSave');
+  save.pending = retry.hidden = true;
+  status.textContent = save.keepalive ? 'Your research responses are saving in the background.'
+    : 'Your research responses are saving in the background. Keep this tab open until the save is confirmed.';
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
   try {
-    state.researchSaveAttempted = true;
-    status.textContent = 'Saving your research responses…';
     const request = await fetch('/api/submit', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({...approvedResearchPayload(), final_privacy_confirmed: true}), signal: controller.signal
+      body: save.body, keepalive: save.keepalive, signal: controller.signal
     });
     const response = await request.json();
-    if (!request.ok || response.ok !== true || response.session_code !== state.sessionCode) {
+    if (!request.ok || response.ok !== true || response.session_code !== save.sessionCode) {
       throw new Error(response.error || 'The research save could not be confirmed.');
     }
-    state.researchStored = true;
-    const sheetsEnabled = state.status.google_sheets_sync_enabled || response.google_sheets?.enabled;
+    const sheetsEnabled = save.sheetsEnabled || response.google_sheets?.enabled;
     if (sheetsEnabled && response.google_sheets?.synced !== true) {
       throw new Error('Saved on the MASUL server. Google Sheets sync could not be confirmed.');
     }
-    state.submitted = true;
+    save.body = '';
+    status.textContent = 'Your research record was saved.';
   } catch (error) {
-    submit.textContent = 'Retry research save';
     status.textContent = `${error.name === 'AbortError' ? 'The research save timed out.' : error.message} You can retry.`;
   } finally {
     clearTimeout(timeout);
-    submit.disabled = close.disabled = leave.disabled = confirmations.disabled = state.submitted;
-    back.hidden = state.researchSaveAttempted;
-    state.submitting = false;
-  }
-  if (state.submitted) {
-    dialog.close();
-    leaveStudy();
+    save.pending = false;
+    retry.hidden = !save.body;
   }
 }
 
 function requestExit() {
-  if (state.submitting) return announce('Wait for the research save to finish.');
-  if (state.submitted) return leaveStudy();
-  $('#leaveMessage').textContent = state.researchStored ? 'The record is saved on the MASUL server. Google Sheets sync is unconfirmed.' : state.researchSaveAttempted
-    ? 'A research save was attempted. Its status is unconfirmed.'
-    : 'Your unsent draft and responses will be discarded.';
-  $('#confirmLeave').textContent = state.researchSaveAttempted ? 'Leave study' : 'Leave without submitting';
   $('#leaveDialog').showModal();
 }
 
 function leaveStudy() {
-  if (state.submitting) return announce('Wait for the submission confirmation.');
-  if (state.submitted) state.exitSummary = 'Your research record was saved.';
-  else if (state.researchStored) state.exitSummary = 'Your research record was saved on the MASUL server. Google Sheets sync is unconfirmed.';
-  else if (state.researchSaveAttempted) state.exitSummary = 'The research save was unconfirmed when you left.';
+  if (state.researchSave) state.exitSummary = 'Your research responses are saving in the background.';
   else if (current === 'COMPLETE' && publicPreview()) state.exitSummary = 'Your preview is complete.';
   else if (state.fictionalSubmitted) state.exitSummary = 'You left before saving the research record.';
   else state.exitSummary = 'Your draft was discarded. Nothing was submitted.';
