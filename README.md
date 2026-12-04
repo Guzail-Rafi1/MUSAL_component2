@@ -17,7 +17,7 @@ python -m pip install -r requirements.txt
 python run.py
 ```
 
-Open `http://127.0.0.1:8766/`. The Windows and macOS/Linux launchers use the same port. Without Google sync, the researcher-facing fallback file is `MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx` and is refreshed after each synthetic submission. A normalized SQLite file in `.tmp/` is used only as an internal working layer for reliable links, review status, and crash-safe export/sync regeneration; it is not the research deliverable.
+Open `http://127.0.0.1:8766/`. On macOS or Linux, `sh START_MASUL_MAC_LINUX.sh` also starts the app. The Windows Google Sheets launcher is `START_MASUL_GOOGLE_SHEETS.bat`. Without Google sync, the researcher-facing fallback file is `MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx` and is refreshed after each synthetic submission. A normalized SQLite file in `.tmp/` is used only as an internal working layer for reliable links, review status, and crash-safe export/sync regeneration; it is not the research deliverable.
 
 ## OpenAI chat and research data
 
