@@ -651,6 +651,13 @@ class ResearchStore:
                 return {key: [] for key in ('sessions','activities','decisions','workspace_actions','turns','dialogue_turns','task_responses','reflections','summaries','coding','quality')}
             placeholders = ','.join('?' for _ in session_codes)
             dataset = {'sessions': sessions}
+            if approved_only:
+                # An approved-only Excel export keeps the labels from the complete local workbook.
+                included = set(session_codes)
+                all_codes = connection.execute('SELECT session_code FROM sessions ORDER BY created_at,session_code')
+                dataset['study_student_numbers'] = {
+                    code: number for number, (code,) in enumerate(all_codes, 1) if code in included
+                }
             for key, table, order in (
                 ('activities','activities','session_code,activity_id'), ('decisions','decisions','session_code,activity_id,decision_sequence'),
                 ('workspace_actions','workspace_actions','session_code,activity_id,action_sequence'),

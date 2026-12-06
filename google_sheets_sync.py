@@ -61,6 +61,8 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
             raise GoogleSheetsSyncError('Apps Script needs the two-tab webhook version. Redeploy the existing web app.')
         if isinstance(result, dict) and result.get('error') == 'backup_failed':
             raise GoogleSheetsSyncError('Apps Script could not create the backup in the spreadsheet’s Drive folder. Check its Drive permissions.')
+        if isinstance(result, dict) and result.get('error') == 'unexpected_existing_headers':
+            raise GoogleSheetsSyncError('The existing Sheet headers could not be matched. Review them before retrying the layout update.')
         raise GoogleSheetsSyncError('Google Sheets webhook rejected the snapshot.')
     backup_id = result.get('backup_id')
     row_count = result.get('row_count')

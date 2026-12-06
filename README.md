@@ -87,7 +87,7 @@ python run.py --export --approved-only
 python run.py --export --study-tabs
 ```
 
-`--study-tabs` writes `MASUL_Component2_Study_Tabs.xlsx` using the same two tables as Google Sheets. Tool counts reflect recorded switches. Draft text appears on Activity 1 chat checkpoints when snapshot collection is enabled and the participant opted in.
+The complete and review-approved workbooks open on the two researcher tabs. Use Excel's **Unhide** command to access the twelve detailed worksheets. `--study-tabs` produces `MASUL_Component2_Study_Tabs.xlsx` with just the two researcher tabs. Filter by `Student Number` to follow a session across both activities, and hover over any reflection heading to read the exact question. The anonymous labels in Excel use the local dataset's session order. Google Sheets keeps the labels assigned in that spreadsheet, including when older sessions are no longer on Render. Use the hidden `Session Code` column for cross-file linking. Timestamps display in UTC and original stamps are preserved in hidden columns. Tool counts reflect recorded switches. Draft text appears on Activity 1 chat checkpoints when snapshot collection is enabled and the participant opted in.
 
 ## Google Sheets deployment sync
 
