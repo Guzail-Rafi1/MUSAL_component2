@@ -177,7 +177,7 @@ function renderBody(scene) {
         <div class="action-row">${button('Start the day', 'openConsent')}${button('Participant information', 'openStudyInfo', 'button-secondary')}</div>`;
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
-        <p class="small-note" data-chat-ready hidden>Academic AI messages, optional Study help messages and earlier story chats with Maya are sent to OpenAI. Study help stays outside the research record. Your Activity 1 document is collected separately if you submit. Use fictional content only.</p>
+        <p class="small-note" data-chat-ready hidden>Academic AI messages, optional Study help messages and story chats with Maya are sent to OpenAI. For Activity 2, OpenAI helps Maya decide when to ask a follow-up. Study help stays outside the research record. Your Activity 1 document is collected separately if you submit. Use fictional content only.</p>
         <p class="small-note">If you submit, the record includes workspace switches and word counts at writing and chat checkpoints.</p>
         <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
         <p class="small-note">Activity 2 requires one exchange in its workspace’s AI assistant tab. Saving a demo record at the end is optional.</p>
@@ -857,7 +857,7 @@ function renderActivity2Dialogue(activity, root, pending = '') {
   const complete = Boolean(dialogueAnswer(activity, 'disclosure_reason'));
   const disclosure = Boolean(dialogueAnswer(activity, 'advice'));
   $('.scene-chapter', root).textContent = `Activity 2 · ${disclosure ? 5 : 4} of 6`;
-  if (disclosure) $('#sceneTitle', root).textContent = 'Disclosure and reasoning';
+  $('#sceneTitle', root).textContent = disclosure ? 'Disclosure and reasoning' : STORY_SCENES.A2_DISCUSS.title;
   $('#activity2DialogueForm', root).hidden = complete;
   $('#acceptActivity2Dialogue', root).disabled = !complete;
 }
@@ -881,10 +881,14 @@ async function sendActivity2Dialogue(activity, root, signal) {
     const response = await fetch('/api/activity2/maya', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
       body: JSON.stringify({session_code: state.sessionCode, conversation_id: activity.conversation_id,
-        client_version: ACTIVITY2_DIALOGUE_CLIENT_VERSION, answer, history: dialogueRecords(activity)})
+        client_version: ACTIVITY2_DIALOGUE_CLIENT_VERSION, answer, history: dialogueRecords(activity), route_with_ai: true})
     });
     const result = await response.json();
     if (signal.aborted) return;
+    if (response.status === 409 && Number.isInteger(result.verified_replies)
+        && result.verified_replies >= 0 && result.verified_replies < activity.dialogue.length) {
+      activity.dialogue.length = result.verified_replies;
+    }
     if (!response.ok || !result.proof) throw new Error(result.error || 'Maya’s reply could not be saved. Try again.');
     activity.dialogue.push({...result, sent_at: sentAt, reply_at: eventTime()});
     activity.dialogueDraft = input.value = '';
