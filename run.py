@@ -300,11 +300,14 @@ def dialogue_text(value, limit):
     return text.strip(), count + masked
 
 
+def short_disclosure_stance(text):
+    choice = DISCLOSURE_START.fullmatch(text.strip(' .,!'))
+    return choice.lastgroup if choice else None
+
+
 def disclosure_stance(text, *, conversational=False):
-    if conversational:
-        choice = DISCLOSURE_START.fullmatch(text.strip(' .,!'))
-        if choice and choice.lastgroup:
-            return choice.lastgroup
+    if conversational and (stance := short_disclosure_stance(text)):
+        return stance
     if re.match(r"^\s*(?:yes(?=\s*$|[,.!?]|\s+(?:I|because)\b)|I (?:would|will) (?:acknowledge|disclose|tell the lecturer)\b)", text, re.I):
         return 'yes'
     if NEGATIVE_DISCLOSURE.match(text):
@@ -552,7 +555,8 @@ def normalise_activity2_dialogue(session, activity, entries, client_version, tim
             option = 'own_response'
             if field == 'disclosure':
                 option = disclosure_stance(quote, conversational=client_version in (
-                    FOLLOWUP_DIALOGUE_CLIENT_VERSION, *DIRECT_DIALOGUE_CLIENTS, FIXED_DIALOGUE_CLIENT_VERSION
+                    FOLLOWUP_DIALOGUE_CLIENT_VERSION, *DIRECT_DIALOGUE_CLIENTS,
+                    FIXED_DIALOGUE_CLIENT_VERSION, CLARIFYING_DIALOGUE_CLIENT_VERSION,
                 ))
             activity['decisions'].append({
                 'decision_id': f'{turn_id}-D-{field}' if adaptive else turn_id + '-D',
@@ -949,6 +953,11 @@ def openai_activity2_routing(answer, stage):
 
 
 def activity2_routing(answer, answers, stage, *, use_openai):
+    # Keep explicit yes/no replies and recognizable advice from being misread by the model.
+    if stage == 'disclosure' and (stance := short_disclosure_stance(answer)):
+        return stance
+    if stage == 'advice' and stage in classify_activity2_message(answer, answers):
+        return 'answered'
     label = openai_activity2_routing(answer, stage) if use_openai else None
     if label is not None:
         return label
