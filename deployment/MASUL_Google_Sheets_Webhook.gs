@@ -8,6 +8,8 @@ const MASUL_LEGACY_SHEETS = [
   '07_Reflections', '08_AI_Summaries', '09_Research_Coding', '10_Data_Quality', '11_Data_Dictionary', '12_Overview'
 ];
 const MASUL_BACKUP_KEY = 'MASUL_RESEARCH_LAYOUT_BACKUP_ID';
+const MASUL_RECOVERY_FOLDER_KEY = 'MASUL_RECOVERY_FOLDER_ID';
+const RECOVERY_FILE_PATTERN = /^masul-([a-f0-9-]{36})(\.pending)?\.json$/;
 const STUDY_LAYOUTS = [
   [
     ['student_number', 'Student Number', 17], ['activity', 'Activity', 14], ['date_time', 'Submitted (UTC)', 27],
@@ -186,6 +188,57 @@ function mergeRecords_(incoming, archived, existing) {
   return [...upserts.values()];
 }
 
+function recoveryFolder_(properties) {
+  const id = properties.getProperty(MASUL_RECOVERY_FOLDER_KEY);
+  if (!id) return null;
+  const folder = DriveApp.getFolderById(id);
+  if (folder.isTrashed() || folder.getSharingAccess() !== DriveApp.Access.PRIVATE) {
+    throw new Error('The MASUL recovery folder must have restricted sharing.');
+  }
+  return folder;
+}
+
+function stageRecovery_(folder, tables, incoming, recoverPending) {
+  const names = new Map();
+  const pending = new Map();
+  const archived = MASUL_SHEETS.map(() => []);
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const file = files.next();
+    const match = RECOVERY_FILE_PATTERN.exec(file.getName());
+    if (!match || file.isTrashed()) continue;
+    if (match[2]) pending.set(match[1], file);
+    else names.set(match[1], file);
+  }
+
+  const sessions = new Set(incoming[0].filter(row => Number(row.synthetic) === 1).map(row => row.session_code));
+  const sessionColumns = MASUL_SHEETS.map(name => tables[name][0].indexOf('session_code'));
+  for (const code of sessions) {
+    if (!/^[a-f0-9-]{36}$/.test(code) || names.has(code) || pending.has(code)) continue;
+    const selected = MASUL_SHEETS.map((name, index) => [tables[name][0], ...tables[name].slice(1)
+      .filter(row => row[sessionColumns[index]] === code)]);
+    const copy = {schema: MASUL_SCHEMA, spreadsheet_id: MASUL_SPREADSHEET_ID, tables: selected};
+    pending.set(code, folder.createFile(`masul-${code}.pending.json`, JSON.stringify(copy), 'application/json'));
+  }
+
+  if (recoverPending) {
+    for (const [code, file] of pending) {
+      const copy = JSON.parse(file.getBlob().getDataAsString('UTF-8'));
+      if (copy.schema !== MASUL_SCHEMA || copy.spreadsheet_id !== MASUL_SPREADSHEET_ID) {
+        throw new Error('The backup belongs to a different MASUL workbook.');
+      }
+      const records = STUDY_LAYOUTS.map((layout, index) => readRecords_(copy.tables?.[index], layout, true));
+      if (records.includes(null) || records.flat().some(row => row.session_code !== code) ||
+          !records[0].length || records[0].some(row => Number(row.synthetic) !== 1)) {
+        throw new Error('The pending MASUL backup could not be validated.');
+      }
+      records.forEach((rows, index) => archived[index].push(...rows));
+    }
+  }
+  const backed = [...sessions].filter(code => names.has(code) || pending.has(code));
+  return {backed, pending, archived};
+}
+
 function studentNumbers_(existing, tables) {
   const numbers = new Map();
   const owners = new Map();
@@ -317,6 +370,8 @@ function verifyStoredRecords_(spreadsheet, incoming, merged) {
 function doPost(e) {
   const lock = LockService.getScriptLock();
   let acquired = false;
+  let recovery = {backed: [], pending: new Map(), archived: MASUL_SHEETS.map(() => [])};
+  let recoveryStatus = 'disabled';
   try {
     if (!lock.tryLock(30000)) return jsonResponse_({ok: false, error: 'busy'});
     acquired = true;
@@ -329,14 +384,25 @@ function doPost(e) {
     }
     const incoming = MASUL_SHEETS.map((name, index) => readRecords_(payload.tables?.[name], STUDY_LAYOUTS[index], true));
     if (incoming.includes(null)) return jsonResponse_({ok: false, error: 'invalid_payload'});
+    try {
+      const folder = recoveryFolder_(properties);
+      if (folder) {
+        recovery = stageRecovery_(folder, payload.tables, incoming, payload.recover_pending === true);
+        recoveryStatus = 'active';
+      }
+    } catch (error) {
+      recoveryStatus = 'failed';
+      console.error('MASUL Drive recovery failed. Check the folder configuration and pending backup files.');
+    }
+    const backupReceipt = {backup_status: recoveryStatus, backup_session_codes: recovery.backed};
     const spreadsheet = SpreadsheetApp.openById(MASUL_SPREADSHEET_ID);
     const originalRows = MASUL_SHEETS.map(name => sheetRows_(spreadsheet, name));
     const existing = originalRows.map((rows, index) => readRecords_(rows, STUDY_LAYOUTS[index]));
     if (existing.includes(null)) {
-      return jsonResponse_({ok: false, error: 'unexpected_existing_headers'});
+      return jsonResponse_({ok: false, error: 'unexpected_existing_headers', ...backupReceipt});
     }
     const legacy = legacyProjection_(spreadsheet);
-    const merged = incoming.map((records, index) => mergeRecords_(records, legacy[index], existing[index]));
+    const merged = incoming.map((records, index) => mergeRecords_(records, [...recovery.archived[index], ...legacy[index]], existing[index]));
     const numbers = studentNumbers_(existing, merged);
     const tables = merged.map((records, index) => readableRows_(records, STUDY_LAYOUTS[index], numbers));
     let backupId;
@@ -347,7 +413,7 @@ function doPost(e) {
         return sheet && !sheet.isSheetHidden();
       }));
     } catch (error) {
-      return jsonResponse_({ok: false, error: 'backup_failed'});
+      return jsonResponse_({ok: false, error: 'backup_failed', ...backupReceipt});
     }
     MASUL_SHEETS.forEach((name, index) => {
       const formatted = originalRows[index].length > 0 &&
@@ -360,14 +426,43 @@ function doPost(e) {
       if (tab && !tab.isSheetHidden()) tab.hideSheet();
     }
     SpreadsheetApp.flush();
-    const receipt = verifyStoredRecords_(spreadsheet, incoming, merged);
+    const finalRecords = incoming.map((records, index) => {
+      const recoveredIds = new Set(recovery.archived[index].map(row => row.record_id));
+      return mergeRecords_(records, [], merged[index].filter(row => recoveredIds.has(row.record_id)));
+    });
+    const receipt = verifyStoredRecords_(spreadsheet, finalRecords, merged);
+    const syncedSessions = new Set(finalRecords[0].map(row => row.session_code));
+    for (const [code, file] of recovery.pending) {
+      if (syncedSessions.has(code)) file.setName(`masul-${code}.json`);
+    }
+    // Python checks the IDs in its original request. Recovered rows contribute to the totals.
+    receipt.verified_record_ids = Object.fromEntries(MASUL_SHEETS.map((name, index) =>
+      [name, incoming[index].map(row => row.record_id)]));
     return jsonResponse_({
       ok: true, schema: MASUL_SCHEMA, spreadsheet_id: spreadsheet.getId(), backup_id: backupId,
-      sheet_count: MASUL_SHEETS.length, ...receipt,
+      sheet_count: MASUL_SHEETS.length, ...receipt, ...backupReceipt,
     });
   } catch (error) {
-    return jsonResponse_({ok: false, error: 'sheet_update_failed'});
+    return jsonResponse_({ok: false, error: 'sheet_update_failed', backup_status: recoveryStatus,
+      backup_session_codes: recovery.backed});
   } finally {
     if (acquired) lock.releaseLock();
   }
+}
+
+// The Sheet owner can run this from the editor when the MASUL server is unavailable.
+function recoverMasulBackups() {
+  const properties = PropertiesService.getScriptProperties();
+  const tables = Object.fromEntries(MASUL_SHEETS.map((name, index) => {
+    const fields = STUDY_LAYOUTS[index].map(([field]) => field)
+      .filter(field => field !== 'record_id' && !DERIVED_FIELDS.has(field));
+    return [name, [['record_id', ...fields]]];
+  }));
+  const body = {schema: MASUL_SCHEMA, spreadsheet_id: MASUL_SPREADSHEET_ID,
+    webhook_secret: properties.getProperty('MASUL_WEBHOOK_SECRET'), tables, recover_pending: true};
+  const receipt = JSON.parse(doPost({postData: {contents: JSON.stringify(body)}}).getContent());
+  if (!receipt.ok || receipt.backup_status !== 'active') {
+    throw new Error(`MASUL recovery needs attention (${receipt.error || receipt.backup_status}).`);
+  }
+  console.log(`MASUL verified ${receipt.stored_session_count} sessions in the study Sheet.`);
 }

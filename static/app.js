@@ -47,6 +47,7 @@ let current = null;
 let screenScope = null;
 let sessionScope = new AbortController();
 let toastTimer = null;
+let statusRequest = null;
 
 const button = (label, id, kind = 'button-main') => `<button type="button" class="${kind}" id="${id}">${label}</button>`;
 const rules = () => `<ul class="study-rules">${STUDY_RULES.map((rule) => `<li>${html(rule)}</li>`).join('')}</ul>`;
@@ -178,15 +179,16 @@ function renderBody(scene) {
         <div class="action-row">${button('Start the day', 'openConsent')}${button('Participant information', 'openStudyInfo', 'button-secondary')}</div>`;
     case 'consent':
       return `<p>Review the Participant Information Sheet from the study team and the information below before choosing whether to begin.</p>
-        <p class="small-note" data-chat-ready hidden>Academic AI messages, optional Study help messages and story chats with Maya are sent to OpenAI. For Activity 2, OpenAI helps Maya decide when to ask a follow-up. Study help stays outside the research record. Your Activity 1 document is collected separately if you submit. Use fictional content only.</p>
+        <p class="small-note">Academic AI messages, optional Study help messages and story chats with Maya are sent to OpenAI. For Activity 2, OpenAI helps Maya decide when to ask a follow-up. Study help stays outside the research record. Your Activity 1 document is collected separately if you submit. Use fictional content only.</p>
         <p class="small-note">If you submit, the record includes workspace switches and word counts at writing and chat checkpoints.</p>
-        <p class="small-note" data-activity2-record-notice hidden>If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
-        <p class="small-note">Activity 2 requires one exchange in its workspace’s AI assistant tab. Saving a demo record at the end is optional.</p>
+        <p class="small-note">If you submit, Activity 2 also saves your conversation at the library table and any deliberate switch to the AI chat tab.</p>
+        <p class="small-note">Activity 2 requires one exchange in its workspace’s AI assistant tab. After both reflections, you can choose to share your responses. If you share them, keep the tab open until the research save confirmation appears.</p>
         ${button('Read participant information', 'openStudyInfo', 'button-secondary')}
         ${check('eligibility', eligibilityLabel)}
         ${check('consent', consentCopy)}
         ${state.status.draft_snapshots_enabled ? check('draftSnapshotConsent', 'Optional: include fictional Activity 1 draft snapshots from before and after academic AI exchanges in my research record.') : ''}
-        <div class="action-row">${button('Enter the story', 'startStory')}${button('Back', 'backHome', 'button-secondary')}</div>`;
+        <div class="action-row">${button('Enter the story', 'startStory')}${button('Back', 'backHome', 'button-secondary')}</div>
+        <p id="startStoryStatus" class="status-line" role="status"></p>`;
     case 'alarm':
     case 'phone':
     case 'bridge':
@@ -680,7 +682,24 @@ function mountScene(id, {focus = true} = {}) {
   next('#openEndingPortal', 'ENDING_PORTAL');
   next('#showEndingResults', 'COMPLETE');
   $('#openStudyInfo', root)?.addEventListener('click', openStudyInfo);
-  $('#startStory', root)?.addEventListener('click', () => {
+  $('#startStory', root)?.addEventListener('click', async () => {
+    if (!$('#eligibility', root).checked || !$('#consent', root).checked) return announce('Confirm eligibility and consent to begin.');
+    const start = $('#startStory', root);
+    const status = $('#startStoryStatus', root);
+    const signal = screenScope.signal;
+    start.disabled = true;
+    status.textContent = 'Connecting to the study server. This can take up to a minute.';
+    let connected = await refreshStatus();
+    if (!connected && !signal.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (!signal.aborted) connected = await refreshStatus();
+    }
+    if (signal.aborted) return;
+    start.disabled = false;
+    if (!connected || !studyConnectionReady()) {
+      status.textContent = 'The study connection is unavailable. Please try Enter the story again in a moment.';
+      return;
+    }
     if (!$('#eligibility', root).checked || !$('#consent', root).checked) return announce('Confirm eligibility and consent to begin.');
     state.previewRun = publicPreview();
     state.consent = true;
@@ -1425,7 +1444,12 @@ async function saveResearchInBackground() {
     window.removeEventListener('beforeunload', warnAboutPendingResearchSave);
     displayResearchSave('Your research record was saved.');
   } catch (error) {
-    displayResearchSave(`${error.name === 'AbortError' ? 'The research save timed out.' : error.message} Select Retry research save before closing this tab.`);
+    if (save.backupSaved) {
+      window.removeEventListener('beforeunload', warnAboutPendingResearchSave);
+      displayResearchSave('Your responses were saved in the study backup. The research team can recover them using the save reference below.');
+    } else {
+      displayResearchSave(`${error.name === 'AbortError' ? 'The research save timed out.' : error.message} Select Retry research save before closing this tab.`);
+    }
   } finally {
     save.pending = false;
     displayResearchSave();
@@ -1445,6 +1469,7 @@ async function sendResearchRecord(save) {
       const retryable = response.status === 429 || response.status >= 500 || (response.ok && !result);
       throw new Error(result?.error || 'The research save could not be confirmed.', {cause: {retryable}});
     }
+    if (result.google_sheets?.backup_saved === true) save.backupSaved = true;
     if ((save.sheetsEnabled || result.google_sheets?.enabled) &&
         (result.google_sheets?.synced !== true || result.google_sheets?.verified !== true)) {
       throw new Error('Your responses reached MASUL. The Google Sheets save is awaiting confirmation.', {cause: {retryable: true}});
@@ -1549,35 +1574,60 @@ function updateDemoView(root) {
   root.querySelectorAll('[data-activity2-record-notice]').forEach((notice) => { notice.hidden = !state.status.activity2_dilemma; });
 }
 
-async function refreshStatus() {
+function studyConnectionReady() {
+  return Boolean(state.status.activity2_dilemma && state.status.protocol_version && liveChatAvailable() &&
+    (!state.status.google_sheets_sync_enabled || state.status.google_sheets_readback_required));
+}
+
+function refreshStatus() {
+  if (!statusRequest) {
+    statusRequest = loadStudyStatus().finally(() => { statusRequest = null; });
+  }
+  return statusRequest;
+}
+
+async function loadStudyStatus() {
   const inviteFragment = location.hash.startsWith('#demo=') ? location.hash.slice(6) : null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 75000);
   let accessGranted = false;
+  let connected = false;
   if (inviteFragment !== null) {
     history.replaceState(history.state, '', location.pathname + location.search);
     try {
       const invite = decodeURIComponent(inviteFragment);
-      accessGranted = await activateDemoAccess(invite);
+      accessGranted = await activateDemoAccess(invite, controller.signal);
     } catch { /* The public preview is still available. */ }
   }
   try {
-    const response = await fetch('/api/status');
-    if (response.ok) state.status = await response.json();
+    const response = await fetch('/api/status', {cache: 'no-store', signal: controller.signal});
+    if (!response.ok) throw new Error('Study status is unavailable.');
+    const nextStatus = await response.json();
+    if (!nextStatus.activity2_dilemma || !nextStatus.protocol_version) throw new Error('Study status is incomplete.');
+    state.status = nextStatus;
+    connected = true;
     $('#connectionStatus').textContent = publicPreview() ? 'Preview' : 'Demo';
     $('#footerMode').textContent = publicPreview() ? 'MASUL · Public preview' : 'MASUL · Synthetic demo';
     updateDemoView(document);
     if (!$('#mayaGuide').hidden) openGuide(current, false);
-  } catch { /* The story still opens when the status endpoint is unreachable. */ }
+  } catch { /* The landing page remains available and entry can retry the connection. */ }
+  finally { clearTimeout(timeout); }
   if (inviteFragment !== null && (!accessGranted || !state.status.demo_access)) announce('This private demo link could not be opened.');
+  return connected;
 }
 
-async function activateDemoAccess(invite) {
+async function activateDemoAccess(invite, signal) {
   const response = await fetch('/api/demo/access', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({invite})
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({invite}),
+    cache: 'no-store', signal
   });
   return response.ok;
 }
 
 $('#studyRules').innerHTML = rules();
 mountScene('P00', {focus: false});
-window.addEventListener('hashchange', refreshStatus);
+window.addEventListener('hashchange', async () => {
+  await refreshStatus();
+  if (location.hash.startsWith('#demo=')) await refreshStatus();
+});
 refreshStatus();
