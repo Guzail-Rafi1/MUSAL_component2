@@ -14,6 +14,10 @@ class GoogleSheetsSyncError(RuntimeError):
     pass
 
 
+class GoogleSheetsPayloadTooLarge(GoogleSheetsSyncError):
+    pass
+
+
 def build_google_sheets_payload(dataset, spreadsheet_id):
     return {
         'schema': 'masul-component2-google-sheets-v2',
@@ -40,7 +44,7 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
     payload['webhook_secret'] = webhook_secret
     body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     if len(body) > 8_000_000:
-        raise GoogleSheetsSyncError('Google Sheets snapshot exceeds the safe webhook size; use the Excel export and review the deployment data plan.')
+        raise GoogleSheetsPayloadTooLarge('Google Sheets snapshot exceeds the safe webhook size; use the Excel export and review the deployment data plan.')
     request = urllib.request.Request(
         webhook_url, data=body, method='POST',
         headers={'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'MASUL-Component2/1.0'}
@@ -63,6 +67,8 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
             raise GoogleSheetsSyncError('Apps Script could not create the backup in the spreadsheet’s Drive folder. Check its Drive permissions.')
         if isinstance(result, dict) and result.get('error') == 'unexpected_existing_headers':
             raise GoogleSheetsSyncError('The existing Sheet headers could not be matched. Review them before retrying the layout update.')
+        if isinstance(result, dict) and result.get('error') == 'sheet_update_failed':
+            raise GoogleSheetsSyncError('Apps Script could not finish the Sheet update or verify the saved rows. Check its execution log.')
         raise GoogleSheetsSyncError('Google Sheets webhook rejected the snapshot.')
     backup_id = result.get('backup_id')
     row_count = result.get('row_count')
@@ -70,9 +76,26 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
             or result.get('sheet_count') != len(STUDY_SHEETS) or not isinstance(backup_id, str) or not backup_id
             or backup_id == spreadsheet_id or type(row_count) is not int or row_count < 0):
         raise GoogleSheetsSyncError('Apps Script did not confirm both tabs on the configured spreadsheet.')
+    expected_ids = {name: sorted(row[0] for row in rows[1:]) for name, rows in payload['tables'].items()}
+    verified_ids = result.get('verified_record_ids')
+    verified = isinstance(verified_ids, dict) and all(
+        isinstance(verified_ids.get(name), list)
+        and all(isinstance(record_id, str) for record_id in verified_ids[name])
+        and sorted(verified_ids[name]) == expected_ids[name]
+        for name in STUDY_SHEETS
+    )
+    counts = {field: result.get(field) for field in ('stored_session_count', 'stored_activity_count', 'stored_action_count')}
+    if verified and (any(type(count) is not int or count < 0 for count in counts.values())
+                     or counts['stored_activity_count'] + counts['stored_action_count'] != row_count
+                     or counts['stored_session_count'] > counts['stored_activity_count']
+                     or counts['stored_activity_count'] < len(expected_ids[STUDY_SHEETS[0]])
+                     or counts['stored_action_count'] < len(expected_ids[STUDY_SHEETS[1]])):
+        verified = False
     return {
         'ok': True,
+        'verified': verified,
         'spreadsheet_id': spreadsheet_id,
         'sheet_count': len(STUDY_SHEETS),
         'row_count': row_count,
+        **(counts if verified else {}),
     }

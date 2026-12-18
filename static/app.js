@@ -205,12 +205,13 @@ function renderBody(scene) {
       return reflectionMarkup(scene.activity);
     case 'ending-library':
       return `<div class="ending-film-dialogue">${endingDialogue('We’re done! Have you submitted your assignment yet?', 'Not yet. I’m doing it now!')}
-        ${button('Open submission portal →', 'openEndingPortal')}</div>`;
+        ${button('Open submission portal →', 'openEndingPortal')}</div>
+        ${researchSaveMarkup()}${finalConsentMarkup()}`;
     case 'ending-portal':
       return submissionPortalMarkup(scene.title);
     case 'ending-success':
       return `<div class="ending-film-dialogue">${endingDialogue('WAIT, IT WENT THROUGH?!', 'YES! Finally!')}
-        ${button('See your results →', 'showEndingResults')}</div>`;
+        ${button('See your results →', 'showEndingResults')}</div>${researchSaveMarkup()}`;
     case 'complete':
       return submissionPortalMarkup(scene.title, true);
     case 'left':
@@ -280,7 +281,7 @@ function submissionPortalMarkup(title, results = false) {
           </nav>
           <div class="portal-body">
             <h1 id="sceneTitle" tabindex="-1">${html(title)}</h1>
-            ${results ? endingResultsMarkup(wordCount, submitted) : portalSubmissionControls()}
+            ${results ? endingResultsMarkup(wordCount, submitted) : portalSubmissionControls() + researchSaveMarkup()}
           </div>
         </div>
       </section>
@@ -353,10 +354,24 @@ function endingResultsMarkup(wordCount, submitted) {
       </dl>
     </section>
   </div>` : ''}
+  ${researchSaveMarkup()}
   <div class="ending-finish">
-    <button type="button" id="closeStudy" class="button-main" aria-haspopup="dialog" aria-controls="finalConsent">Review &amp; save research responses →</button>
+    <button type="button" id="closeStudy" class="button-main" aria-haspopup="dialog" aria-controls="finalConsent">${state.researchSave ? 'Finish &amp; Exit →' : 'Review &amp; save research responses →'}</button>
   </div>
-  <dialog id="finalConsent" class="game-dialog final-consent" aria-labelledby="finalConsentTitle" aria-describedby="finalConsentIntro">
+  ${finalConsentMarkup()}`;
+}
+
+function researchSaveMarkup() {
+  if (!state.researchSave) return '';
+  return `<div class="result-card" aria-label="Research save">
+    <p id="researchSaveStatus" class="status-line" role="status">${html(state.researchSave.message)}</p>
+    <p class="small-note">Save reference <code>${html(state.researchSave.sessionCode)}</code></p>
+    ${button('Retry research save', 'retryResearchSave', 'button-secondary')}
+  </div>`;
+}
+
+function finalConsentMarkup() {
+  return `<dialog id="finalConsent" class="game-dialog final-consent" aria-labelledby="finalConsentTitle" aria-describedby="finalConsentIntro">
     <header class="final-consent-heading">
       <h2 id="finalConsentTitle" tabindex="-1" autofocus>Consent to submit</h2>
       ${button('Close', 'closeFinalConsent', 'button-secondary')}
@@ -369,7 +384,7 @@ function endingResultsMarkup(wordCount, submitted) {
     <div class="action-row">
       ${button('Save research responses', 'submitRecord')}
       ${button('Back to reflections', 'backReflection', 'button-secondary')}
-      ${button('Leave study', 'leaveFinalConsent', 'button-secondary')}
+      ${button(current === 'COMPLETE' ? 'Finish without sharing' : 'Continue without sharing', 'leaveFinalConsent', 'button-secondary')}
     </div>
     <p id="submitStatus" class="status-line" role="status"></p>
   </dialog>`;
@@ -692,10 +707,11 @@ function mountScene(id, {focus = true} = {}) {
   if (scene.layout === 'ending-portal') setupSubmissionPortal(root, screenScope.signal);
   if (scene.layout === 'complete') {
     setupDesktopWindows(root, screenScope.signal);
-    setupFinalConsent(root);
   }
+  if ($('#finalConsent', root)) setupFinalConsent(root);
   $('#restartStory', root)?.addEventListener('click', () => location.reload());
   $('#retryResearchSave', root)?.addEventListener('click', saveResearchInBackground);
+  displayResearchSave();
   if (assignmentGuide && !state.notices.has(id)) {
     state.notices.add(id);
     openGuide(id, false);
@@ -1316,6 +1332,7 @@ function setupReflection(root, id) {
     if (!activity.selfcheck) return announce('Complete the privacy confirmation to continue.');
     if (activity.pending) return announce('Wait for the AI reply before continuing.');
     activity.completion_status = 'complete';
+    if (id === 2) state.finalConsentOffered = false;
     mountScene(id === 1 ? 'BRIDGE' : state.fictionalSubmitted ? 'COMPLETE' : 'ENDING_LIBRARY');
   });
 }
@@ -1341,13 +1358,20 @@ function approvedResearchPayload() {
 
 function setupFinalConsent(root) {
   const dialog = $('#finalConsent', root);
-  $('#closeStudy', root).addEventListener('click', () => dialog.showModal());
+  $('#closeStudy', root)?.addEventListener('click', () => {
+    if (state.researchSave) leaveStudy();
+    else dialog.showModal();
+  });
   $('#closeFinalConsent', dialog).addEventListener('click', () => dialog.close());
   $('#leaveFinalConsent', dialog).addEventListener('click', () => {
     dialog.close();
-    requestExit();
+    if (current === 'COMPLETE') leaveStudy();
   });
   $('#submitRecord', dialog).addEventListener('click', () => submitRecord(dialog));
+  if (current === 'ENDING_LIBRARY' && !state.researchSave && !state.finalConsentOffered) {
+    state.finalConsentOffered = true;
+    dialog.showModal();
+  }
 }
 
 function submitRecord(dialog) {
@@ -1361,46 +1385,56 @@ function submitRecord(dialog) {
   const body = JSON.stringify({...approvedResearchPayload(), final_privacy_confirmed: true});
   state.researchSave = {
     body, sessionCode: state.sessionCode, sheetsEnabled: state.status.google_sheets_sync_enabled,
-    keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024, pending: false
+    keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024, pending: false,
+    message: RESEARCH_SAVE_PENDING
   };
   window.addEventListener('beforeunload', warnAboutPendingResearchSave);
   dialog.close();
-  leaveStudy();
+  if (current === 'COMPLETE') mountScene('COMPLETE', {focus: false});
+  else mountScene('ENDING_LIBRARY', {focus: false});
   saveResearchInBackground();
+}
+
+function displayResearchSave(message) {
+  const save = state.researchSave;
+  if (!save) return;
+  if (message) save.message = message;
+  const status = $('#researchSaveStatus') || $('#exitSummary');
+  if (status) status.textContent = save.message;
+  const retry = $('#retryResearchSave');
+  if (retry) retry.hidden = save.pending || !save.body;
+  const restart = $('#restartStory');
+  if (restart) restart.disabled = save.pending;
 }
 
 async function saveResearchInBackground() {
   const save = state.researchSave;
   if (!save?.body || save.pending) return;
-  const status = $('#exitSummary');
-  const retry = $('#retryResearchSave');
-  const restart = $('#restartStory');
-  save.pending = retry.hidden = restart.disabled = true;
-  status.textContent = RESEARCH_SAVE_PENDING;
+  save.pending = true;
+  displayResearchSave(RESEARCH_SAVE_PENDING);
   try {
     try {
       await sendResearchRecord(save);
     } catch (error) {
       if (!error.cause?.retryable && error.name !== 'AbortError' && !(error instanceof TypeError)) throw error;
-      status.textContent = 'The save is taking longer than expected. Retrying. Keep this tab open.';
-      await new Promise((resolve) => setTimeout(resolve, 2000 + Math.random() * 2000));
+      displayResearchSave('The save is taking longer than expected. Retrying. Keep this tab open.');
+      await new Promise((resolve) => setTimeout(resolve, 3000 + Math.random() * 2000));
       await sendResearchRecord(save);
     }
     save.body = '';
     window.removeEventListener('beforeunload', warnAboutPendingResearchSave);
-    status.textContent = 'Your research record was saved.';
+    displayResearchSave('Your research record was saved.');
   } catch (error) {
-    status.textContent = `${error.name === 'AbortError' ? 'The research save timed out.' : error.message} Select Retry research save before closing this tab.`;
+    displayResearchSave(`${error.name === 'AbortError' ? 'The research save timed out.' : error.message} Select Retry research save before closing this tab.`);
   } finally {
     save.pending = false;
-    restart.disabled = false;
-    retry.hidden = !save.body;
+    displayResearchSave();
   }
 }
 
 async function sendResearchRecord(save) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60000);
+  const timeout = setTimeout(() => controller.abort(), 90000);
   try {
     const response = await fetch('/api/submit', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -1411,8 +1445,9 @@ async function sendResearchRecord(save) {
       const retryable = response.status === 429 || response.status >= 500 || (response.ok && !result);
       throw new Error(result?.error || 'The research save could not be confirmed.', {cause: {retryable}});
     }
-    if ((save.sheetsEnabled || result.google_sheets?.enabled) && result.google_sheets?.synced !== true) {
-      throw new Error('Saved on the MASUL server. Google Sheets sync could not be confirmed.', {cause: {retryable: true}});
+    if ((save.sheetsEnabled || result.google_sheets?.enabled) &&
+        (result.google_sheets?.synced !== true || result.google_sheets?.verified !== true)) {
+      throw new Error('Your responses reached MASUL. The Google Sheets save is awaiting confirmation.', {cause: {retryable: true}});
     }
   } finally {
     clearTimeout(timeout);
@@ -1429,7 +1464,7 @@ function requestExit() {
 }
 
 function leaveStudy() {
-  if (state.researchSave) state.exitSummary = RESEARCH_SAVE_PENDING;
+  if (state.researchSave) state.exitSummary = state.researchSave.message;
   else if (current === 'COMPLETE' || state.fictionalSubmitted) state.exitSummary = 'You left without sharing your research responses.';
   else state.exitSummary = 'Your draft was discarded. Nothing was submitted.';
   sessionScope.abort();

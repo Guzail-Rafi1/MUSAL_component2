@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.request
@@ -19,7 +20,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from google_sheets_sync import GoogleSheetsSyncError, sync_google_sheets
+from google_sheets_sync import GoogleSheetsPayloadTooLarge, GoogleSheetsSyncError, sync_google_sheets
 from research_export import build_study_workbook, build_workbook
 from research_privacy import redact_text
 from research_store import (
@@ -55,7 +56,6 @@ PUBLIC_REQUEST_LOCK = threading.Lock()
 PUBLIC_CHAT_SLOTS = threading.BoundedSemaphore(4)
 PUBLIC_SAVE_PER_HOUR = 100
 PUBLIC_SAVE_ATTEMPTS = deque()
-PUBLIC_SAVE_SLOTS = threading.BoundedSemaphore(2)
 GOOGLE_SHEETS_ID = os.environ.get('MASUL_GOOGLE_SHEETS_ID', '1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOYe8g').strip()
 GOOGLE_SHEETS_WEBHOOK_URL = os.environ.get('MASUL_GOOGLE_SHEETS_WEBHOOK_URL', '').strip()
 GOOGLE_SHEETS_SECRET = os.environ.get('MASUL_GOOGLE_SHEETS_SECRET', '')
@@ -68,6 +68,8 @@ DEMO_XLSX = ((DATA_DIR / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx') if DATA_D
              (ROOT / 'MASUL_Component2_DEMO_REVIEW_REQUIRED.xlsx'))
 EXPORT_LOCK = threading.Lock()
 SHEETS_SYNC_LOCK = threading.Lock()
+LAST_SHEETS_SYNC = None
+SHEETS_RETRY_REQUESTED = threading.Event()
 
 FORBIDDEN_KEYS = {
     'name','email','phone','ip','address','username','character','avatar','drink','breakfast',
@@ -1019,31 +1021,67 @@ def save_demo_excel_snapshot():
     return DEMO_XLSX
 
 
+def send_sheet_dataset(dataset):
+    try:
+        return sync_google_sheets(dataset, GOOGLE_SHEETS_WEBHOOK_URL, GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID)
+    except GoogleSheetsPayloadTooLarge:
+        sessions = [row['session_code'] for row in dataset['sessions']]
+        if len(sessions) < 2:
+            raise
+        middle = len(sessions) // 2
+        receipts = []
+        for codes in (set(sessions[:middle]), set(sessions[middle:])):
+            subset = {key: [row for row in rows if row['session_code'] in codes] for key, rows in dataset.items()}
+            receipts.append(send_sheet_dataset(subset))
+        return {**receipts[-1], 'verified': all(receipt['verified'] for receipt in receipts)}
+
+
 def sync_research_sheet(session_code=None):
+    global LAST_SHEETS_SYNC
+    requested_at = time.monotonic()
     with SHEETS_SYNC_LOCK:
-        if session_code:
-            detail = STORE.session_detail(session_code)
-            if not detail:
-                raise GoogleSheetsSyncError('The submitted session could not be found on this server.')
-            dataset = {**detail, 'sessions': [detail['session']]}
-        else:
-            # The two-tab receiver can migrate records already in Sheets using headers alone.
-            dataset = STORE.export_dataset(False)
-        return sync_google_sheets(
-            dataset, GOOGLE_SHEETS_WEBHOOK_URL,
-            GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID,
-        )
+        # One completed batch can satisfy other requests already waiting for the same records.
+        if session_code and LAST_SHEETS_SYNC:
+            completed_at, confirmed_sessions, receipt = LAST_SHEETS_SYNC
+            if completed_at >= requested_at and session_code in confirmed_sessions:
+                return receipt
+        dataset = STORE.export_dataset(False)
+        session_codes = {row['session_code'] for row in dataset['sessions']}
+        if session_code and session_code not in session_codes:
+            raise GoogleSheetsSyncError('The submitted session could not be found on this server.')
+        result = send_sheet_dataset(dataset)
+        if result.get('verified'):
+            LAST_SHEETS_SYNC = (time.monotonic(), session_codes, result)
+        return result
 
 
 def publish_summary_updates():
     try:
         if GOOGLE_SHEETS_ENABLED:
-            sync_research_sheet()
+            if not sync_research_sheet()['verified']:
+                return 'The update was saved on the server. Google Sheets row verification is pending.'
         else:
             save_demo_excel_snapshot()
     except (OSError, GoogleSheetsSyncError):
         return 'Summary updates were saved to the research store. The export could not be refreshed.'
     return ''
+
+
+def retry_sheet_updates():
+    """Retry consented records already accepted by this server after a transient failure."""
+    while True:
+        SHEETS_RETRY_REQUESTED.wait()
+        SHEETS_RETRY_REQUESTED.clear()
+        for delay in (10, 30, 90):
+            time.sleep(delay)
+            try:
+                if sync_research_sheet()['verified']:
+                    print('Google Sheets background recovery verified saved rows.', flush=True)
+                    break
+            except (GoogleSheetsSyncError, sqlite3.Error) as error:
+                print(f'Google Sheets background retry failed: {error}', flush=True)
+        else:
+            print('Google Sheets background retries ended with verification pending.', flush=True)
 
 
 STORE = None
@@ -1099,7 +1137,8 @@ class Handler(SimpleHTTPRequestHandler):
                                             'negative_reason_question': ACTIVITY2_NEGATIVE_REASON_QUESTION},
                                         'analysis_enabled': False, 'approved_storage_enabled': False,
                                         'draft_snapshots_enabled': DRAFT_SNAPSHOTS_ENABLED,
-                                        'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED, 'protocol_version': PROTOCOL_VERSION})
+                                        'google_sheets_sync_enabled': GOOGLE_SHEETS_ENABLED,
+                                        'google_sheets_readback_required': True, 'protocol_version': PROTOCOL_VERSION})
         if parsed.path.startswith('/api/research/'):
             if not authorised(self.headers):
                 return self.send_json(403, {'error': 'Researcher authorisation required.'})
@@ -1173,14 +1212,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(403, {'error': 'Use the current MASUL version to save these responses.'})
             if body.get('final_privacy_confirmed') is not True:
                 return self.send_json(400, {'error': 'Complete the final privacy confirmations before saving.'})
-            if not PUBLIC_SAVE_SLOTS.acquire(blocking=False):
-                return self.send_json(429, {'error': 'Research saving is busy. Try again shortly.'})
-            try:
-                if not public_budget_available(PUBLIC_SAVE_ATTEMPTS, PUBLIC_SAVE_PER_HOUR):
-                    return self.send_json(429, {'error': 'Saving is temporarily at capacity. Please try again later.'})
-                return self.post_json(route, body)
-            finally:
-                PUBLIC_SAVE_SLOTS.release()
+            session_code = str(body.get('session_code', ''))
+            if not STORE.session_exists(session_code) and not public_budget_available(PUBLIC_SAVE_ATTEMPTS, PUBLIC_SAVE_PER_HOUR):
+                return self.send_json(429, {'error': 'Saving is temporarily at capacity. Please try again later.'})
+            return self.post_json(route, body)
         if route in CHAT_ROUTES and not has_demo_access(self.headers):
             if not openai_configured():
                 return self.send_json(503, {'error': 'Live AI chat is unavailable right now.'})
@@ -1283,15 +1318,21 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {'error': str(error)})
             excel_saved = None
             excel_warning = None
-            sheets_result = {'enabled': GOOGLE_SHEETS_ENABLED, 'synced': False}
+            sheets_result = {'enabled': GOOGLE_SHEETS_ENABLED, 'synced': False, 'verified': False, 'acknowledged': False}
             if GOOGLE_SHEETS_ENABLED:
                 try:
                     synced = sync_research_sheet(payload['session_code'])
-                    sheets_result.update({'synced': True, 'sheet_count': synced['sheet_count'], 'row_count': synced['row_count']})
+                    sheets_result.update({'synced': synced['verified'], 'verified': synced['verified'], 'acknowledged': True,
+                                          'sheet_count': synced['sheet_count'], 'row_count': synced['row_count']})
+                    if not synced['verified']:
+                        print('Google Sheets acknowledged a write without row verification.', flush=True)
+                        excel_warning = 'Google Sheets acknowledged the save. Deploy the updated Apps Script receiver to verify the saved rows.'
                 except GoogleSheetsSyncError as error:
                     print(f'Google Sheets sync failed: {error}', flush=True)
                     excel_warning = 'The Google Sheet could not be updated. The normalized record was preserved for researcher export and retry.'
             if not GOOGLE_SHEETS_ENABLED or not sheets_result['synced']:
+                if GOOGLE_SHEETS_ENABLED:
+                    SHEETS_RETRY_REQUESTED.set()
                 try:
                     save_demo_excel_snapshot()
                     excel_saved = True
@@ -1376,6 +1417,9 @@ def main():
     print('OpenAI research analysis: disabled\n')
     if GOOGLE_SHEETS_ENABLED:
         print('Google Sheets sync: enabled\n')
+        threading.Thread(target=retry_sheet_updates, daemon=True).start()
+        if STORE.overview()['sessions']['total']:
+            SHEETS_RETRY_REQUESTED.set()
     else:
         print('Google Sheets sync: disabled — this process was started without the secret. Stop it and run .\\START_MASUL_GOOGLE_SHEETS.bat\n')
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

@@ -324,6 +324,10 @@ class ResearchStore:
                 connection.executescript(path.read_text(encoding='utf-8'))
                 connection.execute('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)', (version, utc_now()))
 
+    def session_exists(self, session_code):
+        with self.connect() as connection:
+            return connection.execute('SELECT 1 FROM sessions WHERE session_code=?', (session_code,)).fetchone() is not None
+
     def submit(self, payload, *, existing_only=False):
         session_code = payload['session_code']
         now = utc_now()
@@ -333,6 +337,7 @@ class ResearchStore:
         raw = json_text(payload)
         digest = hashlib.sha256(raw.encode('utf-8')).hexdigest()
         with self.connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
             if connection.execute('SELECT 1 FROM sessions WHERE session_code=?', (session_code,)).fetchone():
                 return {'duplicate': True, 'session_code': session_code}
             if existing_only:

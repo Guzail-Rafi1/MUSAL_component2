@@ -247,7 +247,7 @@ function readableRows_(records, layout, numbers) {
   return [layout.map(([, label]) => label), ...rows];
 }
 
-function writeRows_(spreadsheet, name, rows, layout, questions) {
+function writeRows_(spreadsheet, name, rows, layout, questions, formatted) {
   const sheet = spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
   const width = rows[0].length;
   const missingRows = rows.length - sheet.getMaxRows();
@@ -257,17 +257,19 @@ function writeRows_(spreadsheet, name, rows, layout, questions) {
   if (sheet.getFilter()) sheet.getFilter().remove();
   const range = sheet.getRange(1, 1, rows.length, width);
   range.setValues(rows.map(row => row.map(safeCell_))).setWrap(true).setVerticalAlignment('top');
-  sheet.setFrozenRows(1);
-  sheet.setRowHeight(1, 44);
-  const header = sheet.getRange(1, 1, 1, width);
-  header.setFontWeight('bold').setBackground('#142B3A').setFontColor('#FFFFFF').setVerticalAlignment('middle');
-  if (name === MASUL_SHEETS[0] && Array.isArray(questions) && questions.length === 4) {
-    header.setNotes([layout.map(([field]) => field.startsWith('reflection_') ? questions[Number(field.slice(-1)) - 1] : null)]);
+  if (!formatted) {
+    sheet.setFrozenRows(1);
+    sheet.setRowHeight(1, 44);
+    const header = sheet.getRange(1, 1, 1, width);
+    header.setFontWeight('bold').setBackground('#142B3A').setFontColor('#FFFFFF').setVerticalAlignment('middle');
+    if (name === MASUL_SHEETS[0] && Array.isArray(questions) && questions.length === 4) {
+      header.setNotes([layout.map(([field]) => field.startsWith('reflection_') ? questions[Number(field.slice(-1)) - 1] : null)]);
+    }
+    const visible = layout.findIndex(([, , size]) => size === null);
+    layout.slice(0, visible).forEach(([, , size], index) => sheet.setColumnWidth(index + 1, size * 7));
+    sheet.showColumns(1, visible);
+    sheet.hideColumns(visible + 1, width - visible);
   }
-  const visible = layout.findIndex(([, , size]) => size === null);
-  layout.slice(0, visible).forEach(([, , size], index) => sheet.setColumnWidth(index + 1, size * 7));
-  sheet.showColumns(1, visible);
-  sheet.hideColumns(visible + 1, width - visible);
   if (rows.length > 1) {
     const body = rows.slice(1);
     const backgrounds = body.map((row, index) => {
@@ -280,6 +282,36 @@ function writeRows_(spreadsheet, name, rows, layout, questions) {
     sheet.getRange(2, 3, body.length).setNumberFormat(DATE_FORMAT);
   }
   range.createFilter();
+}
+
+function verifyStoredRecords_(spreadsheet, incoming, merged) {
+  const stored = MASUL_SHEETS.map((name, index) => readRecords_(sheetRows_(spreadsheet, name), STUDY_LAYOUTS[index]));
+  if (stored.includes(null)) throw new Error('The saved Sheet headers could not be read.');
+  const importantFields = [
+    ['session_code', 'activity_id', 'final_response', 'reflection_1', 'reflection_2', 'reflection_3', 'reflection_4'],
+    ['session_code', 'activity_id', 'event_type', 'role', 'content', 'draft_snapshot', 'related_record_id'],
+  ];
+  const verifiedIds = {};
+  for (const [index, name] of MASUL_SHEETS.entries()) {
+    const byId = new Map(stored[index].map(row => [row.record_id, row]));
+    if (byId.size !== merged[index].length || merged[index].some(row => !byId.has(row.record_id))) {
+      throw new Error('The saved Sheet is missing expected records.');
+    }
+    for (const row of incoming[index]) {
+      const actual = byId.get(row.record_id);
+      if (importantFields[index].some(field => String(actual[field] ?? '') !== String(row[field] ?? ''))) {
+        throw new Error('A saved research record did not match the submission.');
+      }
+    }
+    verifiedIds[name] = incoming[index].map(row => row.record_id);
+  }
+  return {
+    verified_record_ids: verifiedIds,
+    stored_session_count: new Set(stored[0].map(row => row.session_code).filter(Boolean)).size,
+    stored_activity_count: stored[0].length,
+    stored_action_count: stored[1].length,
+    row_count: stored.reduce((count, rows) => count + rows.length, 0),
+  };
 }
 
 function doPost(e) {
@@ -298,7 +330,8 @@ function doPost(e) {
     const incoming = MASUL_SHEETS.map((name, index) => readRecords_(payload.tables?.[name], STUDY_LAYOUTS[index], true));
     if (incoming.includes(null)) return jsonResponse_({ok: false, error: 'invalid_payload'});
     const spreadsheet = SpreadsheetApp.openById(MASUL_SPREADSHEET_ID);
-    const existing = MASUL_SHEETS.map((name, index) => readRecords_(sheetRows_(spreadsheet, name), STUDY_LAYOUTS[index]));
+    const originalRows = MASUL_SHEETS.map(name => sheetRows_(spreadsheet, name));
+    const existing = originalRows.map((rows, index) => readRecords_(rows, STUDY_LAYOUTS[index]));
     if (existing.includes(null)) {
       return jsonResponse_({ok: false, error: 'unexpected_existing_headers'});
     }
@@ -316,16 +349,21 @@ function doPost(e) {
     } catch (error) {
       return jsonResponse_({ok: false, error: 'backup_failed'});
     }
-    MASUL_SHEETS.forEach((name, index) => writeRows_(spreadsheet, name, tables[index], STUDY_LAYOUTS[index], payload.reflection_questions));
+    MASUL_SHEETS.forEach((name, index) => {
+      const formatted = originalRows[index].length > 0 &&
+        JSON.stringify(originalRows[index][0]) === JSON.stringify(tables[index][0]);
+      writeRows_(spreadsheet, name, tables[index], STUDY_LAYOUTS[index], payload.reflection_questions, formatted);
+    });
     SpreadsheetApp.flush();
     for (const name of MASUL_LEGACY_SHEETS) {
       const tab = spreadsheet.getSheetByName(name);
       if (tab && !tab.isSheetHidden()) tab.hideSheet();
     }
     SpreadsheetApp.flush();
+    const receipt = verifyStoredRecords_(spreadsheet, incoming, merged);
     return jsonResponse_({
-      ok: true, schema: MASUL_SCHEMA, spreadsheet_id: MASUL_SPREADSHEET_ID, backup_id: backupId,
-      sheet_count: MASUL_SHEETS.length, row_count: tables.reduce((count, rows) => count + rows.length - 1, 0),
+      ok: true, schema: MASUL_SCHEMA, spreadsheet_id: spreadsheet.getId(), backup_id: backupId,
+      sheet_count: MASUL_SHEETS.length, ...receipt,
     });
   } catch (error) {
     return jsonResponse_({ok: false, error: 'sheet_update_failed'});
