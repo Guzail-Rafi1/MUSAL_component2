@@ -9,6 +9,14 @@ The active destination is spreadsheet `1h6K6n9vm7XbAgxk3l-DzM4uty0bknCwVYHkQcuOY
 
 The save-verification update also requires redeploying the existing Apps Script web app. The updated receiver reads the written rows again and returns their verified IDs and actual Sheet session counts. Researcher reports those counts separately from the server database count. An older receiver's write receipt is displayed as unverified until the update is deployed. Keep the existing deployment URL and shared secret.
 
+## Keep a separate copy of synthetic submissions
+
+1. Create a dedicated folder in an authorized Google Drive for the synthetic study. Set **General access** to **Restricted** and grant access to the deploying account and the authorized study team. Copy the folder ID from the URL.
+2. Open **Extensions → Apps Script → Project Settings → Script properties**. Add `MASUL_RECOVERY_FOLDER_ID` with the Drive folder ID. Paste the updated webhook and redeploy the existing web app as above.
+3. In **Researcher**, run **Retry Google Sheets sync** and check for **Drive backup is active**. Submit one labeled synthetic test and verify its two activity rows in Sheets and matching JSON file in the restricted folder.
+
+The receiver stores a screened, consented demo submission in the restricted folder before updating its Sheet rows. If the Sheet update fails after the copy is written, participants can keep the anonymous save reference. **Retry Google Sheets sync** replays pending copies even when the Render database is empty. The Sheet owner can also run **recoverMasulBackups** directly from the Apps Script editor to replay pending copies. Verified copies stay in Drive under the study’s retention schedule. The folder also needs the study team’s normal withdrawal and retention procedures. Keep the folder setting unset for deployments without an authorized recovery location.
+
 The update reformats the two existing tabs in place and retains rows even when Render only sends a new session. Repeat syncs match stable record IDs. If the earlier numbered legacy tabs are still present, their applicable rows are imported and those tabs are hidden after both research tabs are written. The backup includes every original tab.
 
 **Student Activity Records** has one row per activity, the final written answer and all four protocol reflections. Hover over a reflection heading for the exact question. **AI Conversations & Actions** lists messages as Student, AI Chatbot or Maya, alongside decisions, tool switches, writing checkpoints and submissions. Filter by Student Number across both tabs. These sequential numbers are assigned to anonymous sessions, and the Sheet keeps each label on later syncs. Original IDs and timestamps are available in the hidden columns on the right. Visible timestamps use UTC. Word counts describe observed draft states.

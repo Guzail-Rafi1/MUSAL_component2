@@ -219,6 +219,9 @@
       status(result.verified === true
         ? `Google Sheets verified ${result.stored_session_count} sessions, ${result.stored_activity_count} activity rows and ${result.stored_action_count} action rows.`
         : `Google Sheets reported ${result.row_count} rows across ${result.sheet_count} tabs. Redeploy the updated Apps Script receiver for row verification.`);
+      if (result.backup_status === 'active') message.append(' Drive backup is active.');
+      if (result.backup_status === 'failed') message.append(' Drive backup needs attention. Check the Apps Script execution log.');
+      if (result.backup_status === 'disabled') message.append(' Drive backup folder is unset.');
       if (/^[A-Za-z0-9_-]{20,}$/.test(result.spreadsheet_id || '')) {
         const link = document.createElement('a');
         link.href = `https://docs.google.com/spreadsheets/d/${result.spreadsheet_id}/edit`;

@@ -1021,19 +1021,21 @@ def save_demo_excel_snapshot():
     return DEMO_XLSX
 
 
-def send_sheet_dataset(dataset):
+def send_sheet_dataset(dataset, *, recover_pending=False):
     try:
-        return sync_google_sheets(dataset, GOOGLE_SHEETS_WEBHOOK_URL, GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID)
+        return sync_google_sheets(dataset, GOOGLE_SHEETS_WEBHOOK_URL, GOOGLE_SHEETS_SECRET, GOOGLE_SHEETS_ID,
+                                  recover_pending=recover_pending)
     except GoogleSheetsPayloadTooLarge:
         sessions = [row['session_code'] for row in dataset['sessions']]
         if len(sessions) < 2:
             raise
         middle = len(sessions) // 2
         receipts = []
-        for codes in (set(sessions[:middle]), set(sessions[middle:])):
+        for index, codes in enumerate((set(sessions[:middle]), set(sessions[middle:]))):
             subset = {key: [row for row in rows if row['session_code'] in codes] for key, rows in dataset.items()}
-            receipts.append(send_sheet_dataset(subset))
-        return {**receipts[-1], 'verified': all(receipt['verified'] for receipt in receipts)}
+            receipts.append(send_sheet_dataset(subset, recover_pending=recover_pending and index == 1))
+        return {**receipts[-1], 'verified': all(receipt['verified'] for receipt in receipts),
+                'backup_session_codes': [code for receipt in receipts for code in receipt['backup_session_codes']]}
 
 
 def sync_research_sheet(session_code=None):
@@ -1049,7 +1051,7 @@ def sync_research_sheet(session_code=None):
         session_codes = {row['session_code'] for row in dataset['sessions']}
         if session_code and session_code not in session_codes:
             raise GoogleSheetsSyncError('The submitted session could not be found on this server.')
-        result = send_sheet_dataset(dataset)
+        result = send_sheet_dataset(dataset, recover_pending=session_code is None)
         if result.get('verified'):
             LAST_SHEETS_SYNC = (time.monotonic(), session_codes, result)
         return result
@@ -1318,16 +1320,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {'error': str(error)})
             excel_saved = None
             excel_warning = None
-            sheets_result = {'enabled': GOOGLE_SHEETS_ENABLED, 'synced': False, 'verified': False, 'acknowledged': False}
+            sheets_result = {'enabled': GOOGLE_SHEETS_ENABLED, 'synced': False, 'verified': False,
+                             'acknowledged': False, 'backup_saved': False}
             if GOOGLE_SHEETS_ENABLED:
                 try:
                     synced = sync_research_sheet(payload['session_code'])
                     sheets_result.update({'synced': synced['verified'], 'verified': synced['verified'], 'acknowledged': True,
                                           'sheet_count': synced['sheet_count'], 'row_count': synced['row_count']})
+                    sheets_result['backup_saved'] = payload['session_code'] in synced['backup_session_codes']
                     if not synced['verified']:
                         print('Google Sheets acknowledged a write without row verification.', flush=True)
                         excel_warning = 'Google Sheets acknowledged the save. Deploy the updated Apps Script receiver to verify the saved rows.'
                 except GoogleSheetsSyncError as error:
+                    sheets_result['backup_saved'] = payload['session_code'] in error.backup_codes
                     print(f'Google Sheets sync failed: {error}', flush=True)
                     excel_warning = 'The Google Sheet could not be updated. The normalized record was preserved for researcher export and retry.'
             if not GOOGLE_SHEETS_ENABLED or not sheets_result['synced']:
@@ -1353,7 +1358,7 @@ class Handler(SimpleHTTPRequestHandler):
                         synced = sync_research_sheet()
                     except GoogleSheetsSyncError as error:
                         return self.send_json(502, {'error': str(error)})
-                    return self.send_json(200, synced)
+                    return self.send_json(200, {key: value for key, value in synced.items() if key != 'backup_session_codes'})
                 if route == '/api/research/analyze':
                     return self.send_json(409, {'error': 'Automated research analysis is disabled.'})
                 if route == '/api/research/summaries/review':

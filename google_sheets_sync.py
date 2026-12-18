@@ -11,7 +11,9 @@ from study_sheet_export import STUDY_SHEETS, build_study_tables
 
 
 class GoogleSheetsSyncError(RuntimeError):
-    pass
+    def __init__(self, message, *, backup_codes=()):
+        super().__init__(message)
+        self.backup_codes = frozenset(backup_codes)
 
 
 class GoogleSheetsPayloadTooLarge(GoogleSheetsSyncError):
@@ -33,7 +35,7 @@ def _validate_webhook_url(value):
         raise GoogleSheetsSyncError('Google Sheets webhook must be an HTTPS Google Apps Script URL.')
 
 
-def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, timeout=45):
+def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, timeout=45, *, recover_pending=False):
     """Upsert activity and action rows into the existing spreadsheet."""
     _validate_webhook_url(webhook_url)
     if len(webhook_secret) < 24:
@@ -42,6 +44,8 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
         raise GoogleSheetsSyncError('Invalid Google spreadsheet ID.')
     payload = build_google_sheets_payload(dataset, spreadsheet_id)
     payload['webhook_secret'] = webhook_secret
+    if recover_pending:
+        payload['recover_pending'] = True
     body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     if len(body) > 8_000_000:
         raise GoogleSheetsPayloadTooLarge('Google Sheets snapshot exceeds the safe webhook size; use the Excel export and review the deployment data plan.')
@@ -58,17 +62,22 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
         raise GoogleSheetsSyncError(f'Google returned HTTP {error.code} for the Apps Script request.') from error
     except Exception as error:
         raise GoogleSheetsSyncError(f'Google Sheets sync failed: {type(error).__name__}.') from error
+    reported_backups = result.get('backup_session_codes') if isinstance(result, dict) else None
+    submitted_codes = {row['session_code'] for row in dataset.get('sessions', [])}
+    backup_codes = sorted(
+        submitted_codes.intersection(code for code in reported_backups if isinstance(code, str))
+    ) if isinstance(reported_backups, list) else []
     if not isinstance(result, dict) or result.get('ok') is not True:
         if isinstance(result, dict) and result.get('error') == 'unauthorized':
             raise GoogleSheetsSyncError('Apps Script rejected the shared secret. Check that both configured values match.')
         if isinstance(result, dict) and result.get('error') == 'invalid_payload':
             raise GoogleSheetsSyncError('Apps Script needs the two-tab webhook version. Redeploy the existing web app.')
         if isinstance(result, dict) and result.get('error') == 'backup_failed':
-            raise GoogleSheetsSyncError('Apps Script could not create the backup in the spreadsheet’s Drive folder. Check its Drive permissions.')
+            raise GoogleSheetsSyncError('Apps Script could not create the workbook backup. Check its Drive permissions.', backup_codes=backup_codes)
         if isinstance(result, dict) and result.get('error') == 'unexpected_existing_headers':
-            raise GoogleSheetsSyncError('The existing Sheet headers could not be matched. Review them before retrying the layout update.')
+            raise GoogleSheetsSyncError('The existing Sheet headers could not be matched. Review them before retrying the layout update.', backup_codes=backup_codes)
         if isinstance(result, dict) and result.get('error') == 'sheet_update_failed':
-            raise GoogleSheetsSyncError('Apps Script could not finish the Sheet update or verify the saved rows. Check its execution log.')
+            raise GoogleSheetsSyncError('Apps Script could not finish the Sheet update or verify the saved rows. Check its execution log.', backup_codes=backup_codes)
         raise GoogleSheetsSyncError('Google Sheets webhook rejected the snapshot.')
     backup_id = result.get('backup_id')
     row_count = result.get('row_count')
@@ -97,5 +106,7 @@ def sync_google_sheets(dataset, webhook_url, webhook_secret, spreadsheet_id, tim
         'spreadsheet_id': spreadsheet_id,
         'sheet_count': len(STUDY_SHEETS),
         'row_count': row_count,
+        'backup_status': result.get('backup_status', 'unavailable'),
+        'backup_session_codes': backup_codes,
         **(counts if verified else {}),
     }
