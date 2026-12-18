@@ -7,13 +7,16 @@ from collections import Counter, defaultdict
 
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, PieChart, Reference
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from research_analysis import SUMMARY_LABELS
-from research_store import CODING_VERSION
-from study_sheet_export import build_study_tables
+from research_store import CODING_VERSION, REFLECTION_QUESTIONS
+from study_sheet_export import (
+    STUDY_ACTIVITY_COLORS, STUDY_DATETIME_FORMAT, STUDY_LAYOUTS, build_readable_study_tables,
+)
 
 
 SHEETS = [
@@ -235,15 +238,47 @@ def _style_data_sheet(ws, table_index):
         ws.add_table(table)
 
 
-def build_study_workbook(dataset):
-    """Export the same activity and event tables used by Google Sheets."""
-    workbook = Workbook()
-    workbook.remove(workbook.active)
-    for index, (name, rows) in enumerate(build_study_tables(dataset).items(), 1):
+def _add_study_sheets(workbook, dataset):
+    tables = build_readable_study_tables(dataset, dataset.get('study_student_numbers'))
+    stripes = [PatternFill('solid', fgColor=color) for color in ('FFFFFF', 'F3F6FA')]
+    activity_fills = {label: PatternFill('solid', fgColor=color) for label, color in STUDY_ACTIVITY_COLORS.items()}
+    for name, rows in tables.items():
         worksheet = workbook.create_sheet(name)
         for row in rows:
-            worksheet.append([value if isinstance(value, (int, float)) else safe_excel(value) for value in row])
-        _style_data_sheet(worksheet, index)
+            worksheet.append(row)
+            # Keep exact saved text while ensuring even strings starting with '=' are not formulas.
+            for cell in worksheet[worksheet.max_row]:
+                if isinstance(cell.value, str):
+                    cell.data_type = 's'
+        worksheet.freeze_panes = 'A2'
+        worksheet.auto_filter.ref = worksheet.dimensions
+        worksheet.sheet_view.showGridLines = False
+        worksheet.row_dimensions[1].height = 32
+        for index, (field, _, width) in enumerate(STUDY_LAYOUTS[name], 1):
+            dimension = worksheet.column_dimensions[get_column_letter(index)]
+            dimension.hidden = width is None
+            dimension.width = width or 28
+            header = worksheet.cell(1, index)
+            header.font = Font(bold=True, color='FFFFFF')
+            header.fill = PatternFill('solid', fgColor='142B3A')
+            header.alignment = Alignment(vertical='center', wrap_text=True)
+            if field.startswith('reflection_'):
+                header.comment = Comment(REFLECTION_QUESTIONS[int(field[-1]) - 1], 'MASUL Component 2')
+        for index, row in enumerate(worksheet.iter_rows(min_row=2, max_row=len(rows)), 2):
+            for cell in row:
+                cell.alignment = Alignment(vertical='top', wrap_text=True)
+                cell.fill = stripes[index % 2]
+                if cell.is_date:
+                    cell.number_format = STUDY_DATETIME_FORMAT
+            row[1].fill = activity_fills.get(row[1].value, stripes[index % 2])
+            row[1].font = Font(bold=True, color='142B3A')
+
+
+def build_study_workbook(dataset):
+    """Export the two researcher-facing tabs."""
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    _add_study_sheets(workbook, dataset)
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()
@@ -252,6 +287,7 @@ def build_study_workbook(dataset):
 def build_workbook(dataset, approved_only=False):
     wb = Workbook()
     wb.remove(wb.active)
+    _add_study_sheets(wb, dataset)
     sheet_columns = {}
 
     specifications = [
@@ -395,7 +431,11 @@ def build_workbook(dataset, approved_only=False):
 
     for index, name in enumerate(SHEETS[:-1], 1):
         _style_data_sheet(wb[name], index)
-    wb._sheets = [wb[name] for name in SHEETS]
+    study_sheets = [wb[name] for name in STUDY_LAYOUTS]
+    wb._sheets = [*study_sheets, *(wb[name] for name in SHEETS)]
+    for name in SHEETS:
+        wb[name].sheet_state = 'hidden'
+    wb.active = 0
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()

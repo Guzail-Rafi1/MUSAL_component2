@@ -216,13 +216,15 @@
     status('Syncing Google Sheets, including existing Sheet records…');
     try {
       const result = await api('/api/research/sheets/sync', {method:'POST', body:'{}'});
-      status(`Google Sheets confirmed ${result.row_count} rows across ${result.sheet_count} tabs.`);
+      status(result.verified === true
+        ? `Google Sheets verified ${result.stored_session_count} sessions, ${result.stored_activity_count} activity rows and ${result.stored_action_count} action rows.`
+        : `Google Sheets reported ${result.row_count} rows across ${result.sheet_count} tabs. Redeploy the updated Apps Script receiver for row verification.`);
       if (/^[A-Za-z0-9_-]{20,}$/.test(result.spreadsheet_id || '')) {
         const link = document.createElement('a');
         link.href = `https://docs.google.com/spreadsheets/d/${result.spreadsheet_id}/edit`;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = 'Open the confirmed Google Sheet';
+        link.textContent = result.verified ? 'Open the confirmed Google Sheet' : 'Open the linked Google Sheet';
         message.append(' ', link);
       }
     } catch (error) { status(error.message); }
