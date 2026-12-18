@@ -16,6 +16,7 @@ const ACTIVITY2_STEPS = {BRIDGE: 1, A2_WORK: 2, A2_DISCUSS: 4, A2_REFLECTION: 6}
 const STORY_DUE_MINUTE = 23 * 60 + 59;
 const WORKSPACE_REPORT_DRAG = 'application/x-masul-workspace-report';
 const WORKSPACE_REPORT_NAME = 'AI and Learning.docx';
+const RESEARCH_SAVE_PENDING = 'Saving your research responses. Keep this tab open until you see the save confirmation.';
 
 function randomId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -214,6 +215,7 @@ function renderBody(scene) {
       return submissionPortalMarkup(scene.title, true);
     case 'left':
       return `<p id="exitSummary" class="lead" role="status">${html(state.exitSummary)}</p>
+        ${state.researchSave ? `<p class="small-note">Save reference <code>${html(state.researchSave.sessionCode)}</code></p>` : ''}
         <div class="action-row">${button('Return to start', 'restartStory')}
           ${state.researchSave ? button('Retry research save', 'retryResearchSave', 'button-secondary') : ''}
         </div>`;
@@ -313,7 +315,7 @@ function portalSubmissionControls() {
   </div>
   <section id="portalReceipt" class="portal-receipt" aria-labelledby="portalReceiptTitle" hidden>
     <span class="portal-receipt-check" aria-hidden="true">✓</span>
-    <h2 id="portalReceiptTitle" tabindex="-1">Submitted Successfully — 11:59 PM</h2>
+    <h2 id="portalReceiptTitle" tabindex="-1">Fictional assignment submitted — 11:59 PM</h2>
     <p>${WORKSPACE_REPORT_NAME}</p>
   </section>
   <p id="portalStatus" class="status-line sr-only" role="status"></p>`;
@@ -332,7 +334,7 @@ function endingResultsMarkup(wordCount, submitted) {
   ];
   return `${submitted ? `<section class="result-confirmation" aria-labelledby="assignmentReceiptTitle">
     <span class="portal-receipt-check" aria-hidden="true">✓</span>
-    <div><h2 id="assignmentReceiptTitle">Assignment submitted successfully</h2><p>AI and Learning · Activity 1</p></div>
+    <div><h2 id="assignmentReceiptTitle">Fictional assignment submitted</h2><p>AI and Learning · Activity 1</p></div>
     <span class="result-badge">Deadline Survived!</span>
   </section>` : ''}
   <section class="result-card" aria-labelledby="storyResultsTitle">
@@ -352,20 +354,20 @@ function endingResultsMarkup(wordCount, submitted) {
     </section>
   </div>` : ''}
   <div class="ending-finish">
-    <button type="button" id="closeStudy" class="button-main" aria-haspopup="dialog" aria-controls="finalConsent">Finish &amp; Exit →</button>
+    <button type="button" id="closeStudy" class="button-main" aria-haspopup="dialog" aria-controls="finalConsent">Review &amp; save research responses →</button>
   </div>
   <dialog id="finalConsent" class="game-dialog final-consent" aria-labelledby="finalConsentTitle" aria-describedby="finalConsentIntro">
     <header class="final-consent-heading">
       <h2 id="finalConsentTitle" tabindex="-1" autofocus>Consent to submit</h2>
       ${button('Close', 'closeFinalConsent', 'button-secondary')}
     </header>
-    <p id="finalConsentIntro">Choose whether to share your research responses.${submitted ? ' Your fictional assignment has already been submitted in the story.' : ''}</p>
+    <p id="finalConsentIntro">Sharing your research responses is optional. To share them, complete the checks below and select Save research responses.</p>
     <fieldset id="finalPrivacyChecks" class="final-consent-checks">
       <legend class="sr-only">Privacy confirmations</legend>
       ${SHARED_CHECKS.map((label, index) => check(`finalCheck${index}`, label)).join('')}
     </fieldset>
     <div class="action-row">
-      ${button('Save responses &amp; exit', 'submitRecord')}
+      ${button('Save research responses', 'submitRecord')}
       ${button('Back to reflections', 'backReflection', 'button-secondary')}
       ${button('Leave study', 'leaveFinalConsent', 'button-secondary')}
     </div>
@@ -1279,7 +1281,7 @@ function reflectionMarkup(id) {
           <p class="small-note">You’ll review your responses before finishing.</p>
         </aside></div>` : questions}
       ${check('check' + id, 'I confirm this activity record contains no identifiers, real assessed work, grades, feedback or confidential information.', activity.selfcheck)}
-      <div class="action-row"><button type="submit" id="reflectDone${id}" class="button-main">${dilemma ? 'Continue to privacy review →' : 'Continue'}</button>${button(dilemma ? 'Back to Maya' : 'Back to workspace', 'backWorkspace', 'button-secondary')}</div>
+      <div class="action-row"><button type="submit" id="reflectDone${id}" class="button-main">${dilemma ? 'Continue to results →' : 'Continue'}</button>${button(dilemma ? 'Back to Maya' : 'Back to workspace', 'backWorkspace', 'button-secondary')}</div>
     </form>`;
 }
 
@@ -1361,6 +1363,7 @@ function submitRecord(dialog) {
     body, sessionCode: state.sessionCode, sheetsEnabled: state.status.google_sheets_sync_enabled,
     keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024, pending: false
   };
+  window.addEventListener('beforeunload', warnAboutPendingResearchSave);
   dialog.close();
   leaveStudy();
   saveResearchInBackground();
@@ -1371,33 +1374,54 @@ async function saveResearchInBackground() {
   if (!save?.body || save.pending) return;
   const status = $('#exitSummary');
   const retry = $('#retryResearchSave');
-  save.pending = retry.hidden = true;
-  status.textContent = save.keepalive ? 'Your research responses are saving in the background.'
-    : 'Your research responses are saving in the background. Keep this tab open until the save is confirmed.';
+  const restart = $('#restartStory');
+  save.pending = retry.hidden = restart.disabled = true;
+  status.textContent = RESEARCH_SAVE_PENDING;
+  try {
+    try {
+      await sendResearchRecord(save);
+    } catch (error) {
+      if (!error.cause?.retryable && error.name !== 'AbortError' && !(error instanceof TypeError)) throw error;
+      status.textContent = 'The save is taking longer than expected. Retrying. Keep this tab open.';
+      await new Promise((resolve) => setTimeout(resolve, 2000 + Math.random() * 2000));
+      await sendResearchRecord(save);
+    }
+    save.body = '';
+    window.removeEventListener('beforeunload', warnAboutPendingResearchSave);
+    status.textContent = 'Your research record was saved.';
+  } catch (error) {
+    status.textContent = `${error.name === 'AbortError' ? 'The research save timed out.' : error.message} Select Retry research save before closing this tab.`;
+  } finally {
+    save.pending = false;
+    restart.disabled = false;
+    retry.hidden = !save.body;
+  }
+}
+
+async function sendResearchRecord(save) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
   try {
-    const request = await fetch('/api/submit', {
+    const response = await fetch('/api/submit', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: save.body, keepalive: save.keepalive, signal: controller.signal
     });
-    const response = await request.json();
-    if (!request.ok || response.ok !== true || response.session_code !== save.sessionCode) {
-      throw new Error(response.error || 'The research save could not be confirmed.');
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.ok !== true || result.session_code !== save.sessionCode) {
+      const retryable = response.status === 429 || response.status >= 500 || (response.ok && !result);
+      throw new Error(result?.error || 'The research save could not be confirmed.', {cause: {retryable}});
     }
-    const sheetsEnabled = save.sheetsEnabled || response.google_sheets?.enabled;
-    if (sheetsEnabled && response.google_sheets?.synced !== true) {
-      throw new Error('Saved on the MASUL server. Google Sheets sync could not be confirmed.');
+    if ((save.sheetsEnabled || result.google_sheets?.enabled) && result.google_sheets?.synced !== true) {
+      throw new Error('Saved on the MASUL server. Google Sheets sync could not be confirmed.', {cause: {retryable: true}});
     }
-    save.body = '';
-    status.textContent = 'Your research record was saved.';
-  } catch (error) {
-    status.textContent = `${error.name === 'AbortError' ? 'The research save timed out.' : error.message} You can retry.`;
   } finally {
     clearTimeout(timeout);
-    save.pending = false;
-    retry.hidden = !save.body;
   }
+}
+
+function warnAboutPendingResearchSave(event) {
+  event.preventDefault();
+  event.returnValue = true;
 }
 
 function requestExit() {
@@ -1405,9 +1429,8 @@ function requestExit() {
 }
 
 function leaveStudy() {
-  if (state.researchSave) state.exitSummary = 'Your research responses are saving in the background.';
-  else if (current === 'COMPLETE' && publicPreview()) state.exitSummary = 'Your preview is complete.';
-  else if (state.fictionalSubmitted) state.exitSummary = 'You left before saving the research record.';
+  if (state.researchSave) state.exitSummary = RESEARCH_SAVE_PENDING;
+  else if (current === 'COMPLETE' || state.fictionalSubmitted) state.exitSummary = 'You left without sharing your research responses.';
   else state.exitSummary = 'Your draft was discarded. Nothing was submitted.';
   sessionScope.abort();
   sessionScope = new AbortController();

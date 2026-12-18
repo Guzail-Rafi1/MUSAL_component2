@@ -30,13 +30,16 @@
     status('Loading de-identified records…');
     try {
       const [overview, sessions] = await Promise.all([api('/api/research/overview'), api('/api/research/sessions')]);
-      renderOverview(overview); renderSessions(sessions.sessions); status('Research workspace refreshed.');
+      renderOverview(overview);
+      renderSessions(sessions.sessions);
+      status(overview.sessions.total ? 'Research workspace refreshed.'
+        : 'This server has no saved sessions. Check Google Sheets for previously synced records.');
     } catch (error) { status(error.message); }
   }
 
   function renderOverview(data) {
     const metrics = [
-      ['Sessions', data.sessions.total], ['Complete', data.sessions.complete], ['Incomplete', data.sessions.incomplete],
+      ['Sessions on this server', data.sessions.total], ['Complete', data.sessions.complete], ['Incomplete', data.sessions.incomplete],
       ['Activities', data.activities], ['Real AI replies', data.real_ai_responses], ['Needs review', data.records_requiring_review],
       ['Avg prompts/activity', data.average_prompts_per_activity], ['Follow-up rate', `${Math.round(data.follow_up_prompt_frequency * 100)}%`],
       ['Observed chatbot use', data.activities_with_observed_chatbot_use], ['Independent → chatbot', data.initial_independent_then_chatbot],
@@ -214,6 +217,14 @@
     try {
       const result = await api('/api/research/sheets/sync', {method:'POST', body:'{}'});
       status(`Google Sheets confirmed ${result.row_count} rows across ${result.sheet_count} tabs.`);
+      if (/^[A-Za-z0-9_-]{20,}$/.test(result.spreadsheet_id || '')) {
+        const link = document.createElement('a');
+        link.href = `https://docs.google.com/spreadsheets/d/${result.spreadsheet_id}/edit`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Open the confirmed Google Sheet';
+        message.append(' ', link);
+      }
     } catch (error) { status(error.message); }
     finally { button.disabled = false; }
   });
